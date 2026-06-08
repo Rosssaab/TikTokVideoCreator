@@ -1,0 +1,36 @@
+[
+  {
+    "group_number": 1,
+    "images": [
+      "C:\\PythonApps\\DesktopVideoApp\\VideoStart.png"
+    ],
+    "text": "Another crypto story from 12 secret words",
+    "font": "Comic Sans MS",
+    "font_size": 44,
+    "line_spacing": 2.1
+  },
+  {
+    "group_number": 2,
+    "images": [
+      "C:/Users/Ross/Desktop/12SecretWordVideoCreation/Story10-The Harem Heist\\a1.png",
+      "C:/Users/Ross/Desktop/12SecretWordVideoCreation/Story10-The Harem Heist\\a2.png",
+      "C:/Users/Ross/Desktop/12SecretWordVideoCreation/Story10-The Harem Heist\\a3.png",
+      "C:/Users/Ross/Desktop/12SecretWordVideoCreation/Story10-The Harem Heist\\a4.png",
+      "C:/Users/Ross/Desktop/12SecretWordVideoCreation/Story10-The Harem Heist\\a5.png"
+    ],
+    "text": "Henry lived a life of luxury, funded by his early Bitcoin fortune. \nHis penthouse was a never-ending party, filled with beautiful women vying for his attention.\n(And his money)",
+    "font": "Comic Sans MS",
+    "font_size": 24,
+    "line_spacing": 1.4
+  },
+  {
+    "group_number": 3,
+    "images": [
+      "C:\\PythonApps\\DesktopVideoApp\\VideoStart.png"
+    ],
+    "text": "He'd locked his private key away, so it could only be released if his true friends did so.\nSecure your legacy. \n12 Secret Words",
+    "font": "Comic Sans MS",
+    "font_size": 28,
+    "line_spacing": 1.6
+  }
+]

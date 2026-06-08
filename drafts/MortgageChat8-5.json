@@ -1,0 +1,876 @@
+[
+  {
+    "group_number": 1,
+    "images": [
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/1.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/2.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/3.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/4.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/5.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/6.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/8.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/9.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/a.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/b.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/c.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/d.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/e.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/e1.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/f.png",
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/g.png"
+    ],
+    "text": "Now I can choose what my legal problem is. \n",
+    "font": "Arial",
+    "font_size": 22,
+    "line_spacing": 0.9,
+    "font_bold": true,
+    "image_crop": {
+      "left": 0.0,
+      "top": 0.18706047819971872,
+      "right": 1.0,
+      "bottom": 1.0
+    },
+    "image_crops": {
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/1.png": {
+        "left": 0.0,
+        "top": 0.21031207598371776,
+        "right": 1.0,
+        "bottom": 0.937584803256445
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/2.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/3.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/4.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/5.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/6.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/8.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/9.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/a.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/b.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/c.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/d.png": {
+        "left": 0.0,
+        "top": 0.18706047819971872,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/e.png": {
+        "left": 0.0,
+        "top": 0.31088082901554404,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/e1.png": {
+        "left": 0.0,
+        "top": 0.23186528497409326,
+        "right": 1.0,
+        "bottom": 0.9093264248704663
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/f.png": {
+        "left": 0.0,
+        "top": 0.3087606837606838,
+        "right": 1.0,
+        "bottom": 1.0
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/g.png": {
+        "left": 0.12990196078431374,
+        "top": 0.11265164644714037,
+        "right": 0.8382352941176471,
+        "bottom": 1.0
+      }
+    },
+    "image_overlays": {
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/1.png": {
+        "text": "Of course, you got to accept terms and stuff first.",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.006802721088435374,
+          "y": 0.7758620689655172,
+          "w": 0.9829931972789115,
+          "h": 0.20306513409961685
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.21031207598371776,
+          "right": 1.0,
+          "bottom": 0.937584803256445
+        },
+        "texts": [
+          "Of course, you got to accept terms and stuff first.",
+          "I went to PocketLawyer.life"
+        ],
+        "text_boxes": [
+          {
+            "x": 0.006802721088435374,
+            "y": 0.7758620689655172,
+            "w": 0.9829931972789115,
+            "h": 0.20306513409961685
+          },
+          {
+            "x": 0.0,
+            "y": 0.007662835249042145,
+            "w": 0.9931972789115646,
+            "h": 0.18199233716475097
+          }
+        ],
+        "text2": "I went to PocketLawyer.life",
+        "text_box2": {
+          "x": 0.0,
+          "y": 0.007662835249042145,
+          "w": 0.9931972789115646,
+          "h": 0.18199233716475097
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/2.png": {
+        "text": "Its asks if I've got a previous chat to upload.\nFantastic!!",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.0,
+          "y": 0.03639846743295019,
+          "w": 0.9761904761904762,
+          "h": 0.29310344827586204
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "Its asks if I've got a previous chat to upload.\nFantastic!!",
+          "I said no"
+        ],
+        "text_boxes": [
+          {
+            "x": 0.0,
+            "y": 0.03639846743295019,
+            "w": 0.9761904761904762,
+            "h": 0.29310344827586204
+          },
+          {
+            "x": 0.017006802721088437,
+            "y": 0.8103448275862069,
+            "w": 0.9081632653061225,
+            "h": 0.14942528735632185
+          }
+        ],
+        "text2": "I said no",
+        "text_box2": {
+          "x": 0.017006802721088437,
+          "y": 0.8103448275862069,
+          "w": 0.9081632653061225,
+          "h": 0.14942528735632185
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/3.png": {
+        "text": "Now I can choose what my legal problem is. \n",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.04421768707482993,
+          "y": 0.044061302681992334,
+          "w": 0.8945578231292517,
+          "h": 0.2547892720306513
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "Now I can choose what my legal problem is. \n",
+          "Lots to pick from..."
+        ],
+        "text_boxes": [
+          {
+            "x": 0.04421768707482993,
+            "y": 0.044061302681992334,
+            "w": 0.8945578231292517,
+            "h": 0.2547892720306513
+          },
+          {
+            "x": 0.04081632653061224,
+            "y": 0.8275862068965517,
+            "w": 0.8979591836734694,
+            "h": 0.1724137931034483
+          }
+        ],
+        "text2": "Lots to pick from...",
+        "text_box2": {
+          "x": 0.04081632653061224,
+          "y": 0.8275862068965517,
+          "w": 0.8979591836734694,
+          "h": 0.1724137931034483
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/4.png": {
+        "text": "I've got an issue with my mortgage ending soon, and its not in the list, ",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.03741496598639456,
+          "y": 0.02490421455938697,
+          "w": 0.9625850340136054,
+          "h": 0.31417624521072796
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "I've got an issue with my mortgage ending soon, and its not in the list, ",
+          "so I chose \"Enter your own\""
+        ],
+        "text_boxes": [
+          {
+            "x": 0.03741496598639456,
+            "y": 0.02490421455938697,
+            "w": 0.9625850340136054,
+            "h": 0.31417624521072796
+          },
+          {
+            "x": 0.05442176870748299,
+            "y": 0.35823754789272033,
+            "w": 0.8979591836734694,
+            "h": 0.1781609195402299
+          }
+        ],
+        "text2": "so I chose \"Enter your own\"",
+        "text_box2": {
+          "x": 0.05442176870748299,
+          "y": 0.35823754789272033,
+          "w": 0.8979591836734694,
+          "h": 0.1781609195402299
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/5.png": {
+        "text": "I told PocketLawyer.life my problem",
+        "font": "Arial",
+        "font_size": 25,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.006269592476489028,
+          "y": 0.05291005291005291,
+          "w": 0.9811912225705329,
+          "h": 0.31569664902998235
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "I told PocketLawyer.life my problem",
+          "and it had a think"
+        ],
+        "text_boxes": [
+          {
+            "x": 0.006269592476489028,
+            "y": 0.05291005291005291,
+            "w": 0.9811912225705329,
+            "h": 0.31569664902998235
+          },
+          {
+            "x": 0.027210884353741496,
+            "y": 0.37547892720306514,
+            "w": 0.9387755102040817,
+            "h": 0.2222222222222222
+          }
+        ],
+        "text2": "and it had a think",
+        "text_box2": {
+          "x": 0.027210884353741496,
+          "y": 0.37547892720306514,
+          "w": 0.9387755102040817,
+          "h": 0.2222222222222222
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/6.png": {
+        "text": "Still thinking.....\n",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.006802721088435374,
+          "y": 0.18007662835249041,
+          "w": 0.9761904761904762,
+          "h": 0.13409961685823754
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "Still thinking.....\n",
+          "It only takes a second or two...."
+        ],
+        "text_boxes": [
+          {
+            "x": 0.006802721088435374,
+            "y": 0.18007662835249041,
+            "w": 0.9761904761904762,
+            "h": 0.13409961685823754
+          },
+          {
+            "x": 0.047619047619047616,
+            "y": 0.6800766283524904,
+            "w": 0.8843537414965986,
+            "h": 0.1781609195402299
+          }
+        ],
+        "text2": "It only takes a second or two....",
+        "text_box2": {
+          "x": 0.047619047619047616,
+          "y": 0.6800766283524904,
+          "w": 0.8843537414965986,
+          "h": 0.1781609195402299
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/8.png": {
+        "text": "Now it wants me to upload any letters ive got about my problem. \nEven a picture of the letter from my phone works.\n",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.013605442176870748,
+          "y": 0.009578544061302681,
+          "w": 0.9863945578231292,
+          "h": 0.5
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "Now it wants me to upload any letters ive got about my problem. \nEven a picture of the letter from my phone works.\n",
+          "Brilliant!!\nFor now, I said I'd do it later."
+        ],
+        "text_boxes": [
+          {
+            "x": 0.013605442176870748,
+            "y": 0.009578544061302681,
+            "w": 0.9863945578231292,
+            "h": 0.5
+          },
+          {
+            "x": 0.03741496598639456,
+            "y": 0.47509578544061304,
+            "w": 0.9183673469387755,
+            "h": 0.2471264367816092
+          }
+        ],
+        "text2": "Brilliant!!\nFor now, I said I'd do it later.",
+        "text_box2": {
+          "x": 0.03741496598639456,
+          "y": 0.47509578544061304,
+          "w": 0.9183673469387755,
+          "h": 0.2471264367816092
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/9.png": {
+        "text": "It asks a few questions",
+        "font": "Arial",
+        "font_size": 25,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.01020408163265306,
+          "y": 0.4942528735632184,
+          "w": 0.95578231292517,
+          "h": 0.20689655172413793
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "It asks a few questions",
+          ""
+        ],
+        "text_boxes": [
+          {
+            "x": 0.01020408163265306,
+            "y": 0.4942528735632184,
+            "w": 0.95578231292517,
+            "h": 0.20689655172413793
+          },
+          {
+            "x": 0.05,
+            "y": 0.05,
+            "w": 0.9,
+            "h": 0.18
+          }
+        ],
+        "text2": "",
+        "text_box2": {
+          "x": 0.05,
+          "y": 0.05,
+          "w": 0.9,
+          "h": 0.18
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/a.png": {
+        "text": "and more questions",
+        "font": "Arial",
+        "font_size": 25,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.1564625850340136,
+          "y": 0.04597701149425287,
+          "w": 0.6802721088435374,
+          "h": 0.17624521072796934
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "and more questions",
+          ""
+        ],
+        "text_boxes": [
+          {
+            "x": 0.1564625850340136,
+            "y": 0.04597701149425287,
+            "w": 0.6802721088435374,
+            "h": 0.17624521072796934
+          },
+          {
+            "x": 0.05,
+            "y": 0.05,
+            "w": 0.9,
+            "h": 0.18
+          }
+        ],
+        "text2": "",
+        "text_box2": {
+          "x": 0.05,
+          "y": 0.05,
+          "w": 0.9,
+          "h": 0.18
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/b.png": {
+        "text": "It wanted more but I just told PocketLawyer.life the story in the \"Anything else\" box",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.003401360544217687,
+          "y": 0.3563218390804598,
+          "w": 0.9591836734693877,
+          "h": 0.4540229885057471
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "It wanted more but I just told PocketLawyer.life the story in the \"Anything else\" box",
+          ""
+        ],
+        "text_boxes": [
+          {
+            "x": 0.003401360544217687,
+            "y": 0.3563218390804598,
+            "w": 0.9591836734693877,
+            "h": 0.4540229885057471
+          },
+          {
+            "x": 0.05,
+            "y": 0.05,
+            "w": 0.9,
+            "h": 0.18
+          }
+        ],
+        "text2": "",
+        "text_box2": {
+          "x": 0.05,
+          "y": 0.05,
+          "w": 0.9,
+          "h": 0.18
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/c.png": {
+        "text": "It gave me lots of advice and  legal help ",
+        "font": "Arial",
+        "font_size": 25,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.030612244897959183,
+          "y": 0.39846743295019155,
+          "w": 0.9421768707482994,
+          "h": 0.2835249042145594
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "It gave me lots of advice and  legal help ",
+          ""
+        ],
+        "text_boxes": [
+          {
+            "x": 0.030612244897959183,
+            "y": 0.39846743295019155,
+            "w": 0.9421768707482994,
+            "h": 0.2835249042145594
+          },
+          {
+            "x": 0.05782312925170068,
+            "y": 0.5900383141762452,
+            "w": 0.8979591836734694,
+            "h": 0.1781609195402299
+          }
+        ],
+        "text2": "",
+        "text_box2": {
+          "x": 0.05782312925170068,
+          "y": 0.5900383141762452,
+          "w": 0.8979591836734694,
+          "h": 0.1781609195402299
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/d.png": {
+        "text": "then asked what was my desired outcome",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.006802721088435374,
+          "y": 0.446360153256705,
+          "w": 0.9727891156462585,
+          "h": 0.2720306513409962
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.18706047819971872,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "then asked what was my desired outcome",
+          ""
+        ],
+        "text_boxes": [
+          {
+            "x": 0.006802721088435374,
+            "y": 0.446360153256705,
+            "w": 0.9727891156462585,
+            "h": 0.2720306513409962
+          },
+          {
+            "x": 0.05,
+            "y": 0.05,
+            "w": 0.9,
+            "h": 0.18
+          }
+        ],
+        "text2": "",
+        "text_box2": {
+          "x": 0.05,
+          "y": 0.05,
+          "w": 0.9,
+          "h": 0.18
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/e.png": {
+        "text": "Then, it told me to save my chat so I can continue it later.\n\n",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.012539184952978056,
+          "y": 0.02292768959435626,
+          "w": 0.9686520376175548,
+          "h": 0.24162257495590828
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.31088082901554404,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "Then, it told me to save my chat so I can continue it later.\n\n",
+          "I saved it as a PDF on my phone."
+        ],
+        "text_boxes": [
+          {
+            "x": 0.012539184952978056,
+            "y": 0.02292768959435626,
+            "w": 0.9686520376175548,
+            "h": 0.24162257495590828
+          },
+          {
+            "x": 0.05782312925170068,
+            "y": 0.2796934865900383,
+            "w": 0.8945578231292517,
+            "h": 0.2567049808429119
+          }
+        ],
+        "text2": "I saved it as a PDF on my phone.",
+        "text_box2": {
+          "x": 0.05782312925170068,
+          "y": 0.2796934865900383,
+          "w": 0.8945578231292517,
+          "h": 0.2567049808429119
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/e1.png": {
+        "text": "Saved the whole chat for me to upload later",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.03761755485893417,
+          "y": 0.48324514991181655,
+          "w": 0.9404388714733543,
+          "h": 0.24867724867724866
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.23186528497409326,
+          "right": 1.0,
+          "bottom": 0.9093264248704663
+        },
+        "texts": [
+          "Saved the whole chat for me to upload later",
+          "or take elsewhere for legal advice"
+        ],
+        "text_boxes": [
+          {
+            "x": 0.03761755485893417,
+            "y": 0.48324514991181655,
+            "w": 0.9404388714733543,
+            "h": 0.24867724867724866
+          },
+          {
+            "x": 0.047021943573667714,
+            "y": 0.7477954144620811,
+            "w": 0.8996865203761756,
+            "h": 0.17989417989417988
+          }
+        ],
+        "text2": "or take elsewhere for legal advice",
+        "text_box2": {
+          "x": 0.047021943573667714,
+          "y": 0.7477954144620811,
+          "w": 0.8996865203761756,
+          "h": 0.17989417989417988
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/f.png": {
+        "text": "Next, it gave me some contact links.",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.04081632653061224,
+          "y": 0.2567049808429119,
+          "w": 0.8809523809523809,
+          "h": 0.2835249042145594
+        },
+        "image_crop": {
+          "left": 0.0,
+          "top": 0.3087606837606838,
+          "right": 1.0,
+          "bottom": 1.0
+        },
+        "texts": [
+          "Next, it gave me some contact links.",
+          "Really useful...."
+        ],
+        "text_boxes": [
+          {
+            "x": 0.04081632653061224,
+            "y": 0.2567049808429119,
+            "w": 0.8809523809523809,
+            "h": 0.2835249042145594
+          },
+          {
+            "x": 0.04421768707482993,
+            "y": 0.5689655172413793,
+            "w": 0.8979591836734694,
+            "h": 0.1781609195402299
+          }
+        ],
+        "text2": "Really useful....",
+        "text_box2": {
+          "x": 0.04421768707482993,
+          "y": 0.5689655172413793,
+          "w": 0.8979591836734694,
+          "h": 0.1781609195402299
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      },
+      "C:/Users/rosss/OneDrive/Desktop/VideosForTikTok/Mortgage/g.png": {
+        "text": "Then even drafted me an email to send to my bank!!!\n\n",
+        "font": "Arial",
+        "font_size": 22,
+        "line_spacing": 0.9,
+        "font_bold": true,
+        "text_box": {
+          "x": 0.03134796238244514,
+          "y": 0.005291005291005291,
+          "w": 0.9623824451410659,
+          "h": 0.24514991181657847
+        },
+        "image_crop": {
+          "left": 0.12990196078431374,
+          "top": 0.11265164644714037,
+          "right": 0.8382352941176471,
+          "bottom": 1.0
+        },
+        "texts": [
+          "Then even drafted me an email to send to my bank!!!\n\n",
+          "That'll cost you at least £50 with a normal lawyer but with PocketLawer.life I only paid an extra £4.99 to add more replies."
+        ],
+        "text_boxes": [
+          {
+            "x": 0.03134796238244514,
+            "y": 0.005291005291005291,
+            "w": 0.9623824451410659,
+            "h": 0.24514991181657847
+          },
+          {
+            "x": 0.034013605442176874,
+            "y": 0.23946360153256704,
+            "w": 0.9523809523809523,
+            "h": 0.5363984674329502
+          }
+        ],
+        "text2": "That'll cost you at least £50 with a normal lawyer but with PocketLawer.life I only paid an extra £4.99 to add more replies.",
+        "text_box2": {
+          "x": 0.034013605442176874,
+          "y": 0.23946360153256704,
+          "w": 0.9523809523809523,
+          "h": 0.5363984674329502
+        },
+        "text_align": "center",
+        "text_color": "#FFFFFF"
+      }
+    },
+    "text_box": {
+      "x": 0.04421768707482993,
+      "y": 0.044061302681992334,
+      "w": 0.8945578231292517,
+      "h": 0.2547892720306513
+    }
+  }
+]

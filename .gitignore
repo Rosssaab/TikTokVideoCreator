@@ -1,0 +1,15 @@
+.env
+.env.txt
+app_settings.json
+__pycache__/
+*.pyc
+.venv/
+logs/
+workspace/
+outbox/
+output/
+*.mp4
+*.mov
+*.wav
+voice_downloads/
+crash_log.txt
