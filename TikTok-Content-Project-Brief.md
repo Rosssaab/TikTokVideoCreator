@@ -24,13 +24,13 @@ The main Pocket Lawyer app stays on another machine/VPS. This project only recei
 Create a new folder, for example:
 
 ```
-C:\Projects\PocketLawyer-TikTok\
+C:\PythonApps\TikTokVideoCreator\
 ```
 
 Recommended structure:
 
 ```
-PocketLawyer-TikTok/
+TikTokVideoCreator/
 ├── README.md
 ├── .env.example
 ├── .gitignore
@@ -64,7 +64,7 @@ PocketLawyer-TikTok/
     └── (optional) tiktok_upload.py
 ```
 
-Open **`C:\Projects\PocketLawyer-TikTok`** as the Cursor workspace root on the content PC.
+Open **`C:\PythonApps\TikTokVideoCreator`** as the Cursor workspace root on the content PC.
 
 ---
 
@@ -198,8 +198,8 @@ Do **not** put TikTok secrets on the PocketLawyer.life server.
 
 ```env
 # Paths (override if needed)
-PL_CONTENT_ROOT=C:\Projects\PocketLawyer-TikTok
-PL_OUTBOX_READY=C:\Projects\PocketLawyer-TikTok\outbox\ready
+PL_CONTENT_ROOT=C:\PythonApps\TikTokVideoCreator
+PL_OUTBOX_READY=C:\PythonApps\TikTokVideoCreator\outbox\ready
 
 # Brand
 PL_SITE_URL=https://pocketlawyer.life
@@ -241,7 +241,7 @@ When you open the new project in Cursor, start with something like:
 ```
 Read docs/TikTok-Content-Project-Brief.md (or PROJECT-BRIEF.md at repo root).
 
-This repo is PocketLawyer-TikTok — a local TikTok content pipeline for 
+This repo is TikTokVideoCreator — a local TikTok content pipeline for 
 pocketlawyer.life. It is NOT the Flask web app.
 
 I already have a video creation form in ./your-video-app/ (not Flask). 

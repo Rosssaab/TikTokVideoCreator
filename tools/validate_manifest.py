@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate PocketLawyer-TikTok manifest JSON files."""
+"""Validate TikTokVideoCreator manifest JSON files."""
 
 from __future__ import annotations
 

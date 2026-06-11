@@ -2,12 +2,14 @@
 Settings Widget for Desktop Video Uploader Application
 """
 
+import os
+
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QComboBox, QSpinBox,
     QPushButton, QLineEdit, QFileDialog, QGroupBox, QDoubleSpinBox, QScrollArea,
-    QButtonGroup, QRadioButton, QMessageBox,
+    QButtonGroup, QRadioButton, QMessageBox, QCheckBox, QSlider,
 )
-from PyQt6.QtCore import pyqtSignal, pyqtSlot
+from PyQt6.QtCore import pyqtSignal, Qt
 from PyQt6.QtGui import QFont
 
 class SettingsWidget(QWidget):
@@ -18,9 +20,11 @@ class SettingsWidget(QWidget):
     def __init__(self):
         super().__init__()
         self.bg_color = (0, 0, 0, 128)  # Semi-transparent black
-        self.preview_engine = None
-        self.preview_thread = None
-        self.is_preview_playing = False
+        from live_mic_monitor import LiveMicEnhanceMonitor
+
+        self._live_mic = LiveMicEnhanceMonitor(self)
+        self._live_mic.status_changed.connect(self._on_live_mic_status)
+        self._live_mic.active_changed.connect(self._on_live_mic_active_changed)
         self.setup_ui()
 
     def setup_ui(self):
@@ -64,11 +68,13 @@ class SettingsWidget(QWidget):
         self.transition_combo.currentTextChanged.connect(self.on_transition_changed)
         video_layout.addWidget(self.transition_combo, 1, 1)
         
-        video_layout.addWidget(QLabel("Quality:"), 1, 2)
+        video_layout.addWidget(QLabel("Output Quality:"), 1, 2)
         self.quality_combo = QComboBox()
-        self.quality_combo.addItems(['Low', 'Medium', 'High', 'Ultra'])
-        self.quality_combo.setCurrentText('High')
-        self.quality_combo.currentTextChanged.connect(self.on_setting_changed)
+        from video_formats import OUTPUT_QUALITY_CHOICES
+        for key, label in OUTPUT_QUALITY_CHOICES:
+            self.quality_combo.addItem(label, key)
+        self.quality_combo.setCurrentIndex(1)  # 720p — TikTok recommended
+        self.quality_combo.currentIndexChanged.connect(self.on_quality_changed)
         video_layout.addWidget(self.quality_combo, 1, 3)
         
         # Row 2: Transition Duration and FPS
@@ -96,68 +102,34 @@ class SettingsWidget(QWidget):
         
         container_layout.addWidget(video_group)
         
-        # Text and Voice settings combined
-        text_voice_group = QGroupBox("Text & Voice Settings")
+        # Text and caption settings
+        text_voice_group = QGroupBox("Text & Caption Settings")
         text_voice_layout = QGridLayout(text_voice_group)
         text_voice_layout.setSpacing(4)
         text_voice_layout.setContentsMargins(6, 6, 6, 6)
         
-        # Row 0: Background and Voice
         text_voice_layout.addWidget(QLabel("Text Background:"), 0, 0)
         self.bg_combo = QComboBox()
         self.bg_combo.addItems(['None', 'Solid', 'Gradient', 'Blur'])
         self.bg_combo.currentTextChanged.connect(self.on_setting_changed)
         text_voice_layout.addWidget(self.bg_combo, 0, 1)
         
-        text_voice_layout.addWidget(QLabel("Voice:"), 0, 2)
-        self.voice_combo = QComboBox()
-        self.voice_combo.setMinimumHeight(20)
-        self.voice_combo.currentTextChanged.connect(self.on_voice_changed)
-        text_voice_layout.addWidget(self.voice_combo, 0, 3)
-        
-        # Row 1: Background Color and Preview Button
-        text_voice_layout.addWidget(QLabel("BG Color:"), 1, 0)
+        text_voice_layout.addWidget(QLabel("BG Color:"), 0, 2)
         self.bg_color_btn = QPushButton()
         self.bg_color_btn.setFixedSize(50, 20)
         self.bg_color_btn.setStyleSheet("background-color: rgba(0, 0, 0, 0.5); border: 1px solid black;")
         self.bg_color_btn.clicked.connect(self.choose_bg_color)
-        text_voice_layout.addWidget(self.bg_color_btn, 1, 1)
-        
-        self.preview_btn = QPushButton("Preview Voice")
-        self.preview_btn.setMinimumHeight(20)
-        self.preview_btn.clicked.connect(self.preview_voice)
-        text_voice_layout.addWidget(self.preview_btn, 1, 2, 1, 2)
-        
-        # Row 2: Padding and Speed
-        text_voice_layout.addWidget(QLabel("Padding:"), 2, 0)
+        text_voice_layout.addWidget(self.bg_color_btn, 0, 3)
+
+        text_voice_layout.addWidget(QLabel("Padding:"), 1, 0)
         self.padding_spin = QSpinBox()
         self.padding_spin.setRange(0, 50)
         self.padding_spin.setValue(10)
         self.padding_spin.setSuffix(" px")
         self.padding_spin.valueChanged.connect(self.on_setting_changed)
-        text_voice_layout.addWidget(self.padding_spin, 2, 1)
-        
-        text_voice_layout.addWidget(QLabel("Speed:"), 2, 2)
-        self.speed_spin = QDoubleSpinBox()
-        self.speed_spin.setMinimumHeight(20)
-        self.speed_spin.setRange(0.1, 3.0)
-        self.speed_spin.setValue(1.0)
-        self.speed_spin.setSingleStep(0.1)
-        self.speed_spin.valueChanged.connect(self.on_setting_changed)
-        text_voice_layout.addWidget(self.speed_spin, 2, 3)
-        
-        # Row 3: Pitch
-        text_voice_layout.addWidget(QLabel("Pitch:"), 3, 0)
-        self.pitch_spin = QDoubleSpinBox()
-        self.pitch_spin.setMinimumHeight(20)
-        self.pitch_spin.setRange(-20.0, 20.0)
-        self.pitch_spin.setValue(0.0)
-        self.pitch_spin.setSingleStep(0.5)
-        self.pitch_spin.valueChanged.connect(self.on_setting_changed)
-        text_voice_layout.addWidget(self.pitch_spin, 3, 1)
-        
-        # Row 4: Text Display Options
-        text_voice_layout.addWidget(QLabel("Text Display:"), 4, 0)
+        text_voice_layout.addWidget(self.padding_spin, 1, 1)
+
+        text_voice_layout.addWidget(QLabel("Text Display:"), 2, 0)
         
         # Create radio button group for text display options
         self.text_display_group = QButtonGroup()
@@ -176,39 +148,161 @@ class SettingsWidget(QWidget):
         self.text_display_group.addButton(self.text_display_highlight_radio)
         
         # Add radio buttons to layout
-        text_voice_layout.addWidget(self.text_display_all_radio, 4, 1)
-        text_voice_layout.addWidget(self.text_display_progressive_radio, 4, 2)
-        text_voice_layout.addWidget(self.text_display_highlight_radio, 4, 3)
-        
-        # Speed presets in a compact horizontal layout
-        preset_layout = QHBoxLayout()
-        preset_layout.setSpacing(2)
-        
-        speed_presets = [
-            ("Slow 0.3", 0.3),
-            ("Slow 0.5", 0.5),
-            ("Normal", 1.0),
-            ("Fast 1.5", 1.5),
-            ("Fast 2.0", 2.0)
-        ]
-        
-        for preset_name, preset_value in speed_presets:
-            preset_btn = QPushButton(preset_name)
-            preset_btn.setMaximumWidth(60)
-            preset_btn.setMaximumHeight(20)
-            preset_btn.clicked.connect(lambda checked, val=preset_value: self.speed_spin.setValue(val))
-            preset_layout.addWidget(preset_btn)
-        
-        text_voice_layout.addLayout(preset_layout, 5, 0, 1, 4)
-        
-        # Apply styling
+        text_voice_layout.addWidget(self.text_display_all_radio, 2, 1)
+        text_voice_layout.addWidget(self.text_display_progressive_radio, 2, 2)
+        text_voice_layout.addWidget(self.text_display_highlight_radio, 2, 3)
+
         self.apply_combo_box_styling(self.bg_combo)
-        self.apply_combo_box_styling(self.voice_combo)
-        
-        # Load available voices
-        self.load_available_voices()
-        
+
         container_layout.addWidget(text_voice_group)
+
+        mic_group = QGroupBox("Microphone Enhancement")
+        mic_layout = QGridLayout(mic_group)
+        mic_layout.setSpacing(4)
+        mic_layout.setContentsMargins(6, 6, 6, 6)
+
+        mic_help = QLabel(
+            "Enhancement is applied after you finish recording each slide (not while recording). "
+            "Use live preview below to hear how settings will sound while you speak, "
+            "then Save settings for all future recordings."
+        )
+        mic_help.setWordWrap(True)
+        mic_help.setStyleSheet("color: #555; font-size: 10px;")
+        mic_layout.addWidget(mic_help, 0, 0, 1, 4)
+
+        self.mic_enhance_enabled = QCheckBox("Apply enhancement to slide recordings")
+        self.mic_enhance_enabled.setChecked(True)
+        self.mic_enhance_enabled.setToolTip(
+            "When on, filters below are saved into each slide WAV (used in exported video)"
+        )
+        self.mic_enhance_enabled.toggled.connect(self.on_setting_changed)
+        mic_layout.addWidget(self.mic_enhance_enabled, 1, 0, 1, 4)
+
+        mic_layout.addWidget(QLabel("Processing boost:"), 2, 0)
+        self.mic_gain_spin = QDoubleSpinBox()
+        self.mic_gain_spin.setRange(0.25, 3.0)
+        self.mic_gain_spin.setSingleStep(0.05)
+        self.mic_gain_spin.setValue(1.0)
+        self.mic_gain_spin.setToolTip("Boost during noise/echo processing (1.0 = normal)")
+        self.mic_gain_spin.valueChanged.connect(self.on_setting_changed)
+        mic_layout.addWidget(self.mic_gain_spin, 2, 1)
+
+        mic_layout.addWidget(QLabel("Saved / video volume:"), 2, 2)
+        self.mic_output_gain_spin = QDoubleSpinBox()
+        self.mic_output_gain_spin.setRange(0.5, 8.0)
+        self.mic_output_gain_spin.setSingleStep(0.25)
+        self.mic_output_gain_spin.setValue(3.5)
+        self.mic_output_gain_spin.setToolTip(
+            "Voice loudness for in-app playback, saved slide audio, and exported video"
+        )
+        self.mic_output_gain_spin.valueChanged.connect(self.on_setting_changed)
+        mic_layout.addWidget(self.mic_output_gain_spin, 2, 3)
+
+        self.mic_highpass_check = QCheckBox("High-pass filter")
+        self.mic_highpass_check.setChecked(True)
+        self.mic_highpass_check.setToolTip("Cuts low rumble and room boom that cheap mics pick up")
+        self.mic_highpass_check.toggled.connect(self.on_setting_changed)
+        mic_layout.addWidget(self.mic_highpass_check, 3, 0, 1, 2)
+
+        self.mic_highpass_hz = QSpinBox()
+        self.mic_highpass_hz.setRange(40, 300)
+        self.mic_highpass_hz.setValue(100)
+        self.mic_highpass_hz.setSuffix(" Hz")
+        self.mic_highpass_hz.valueChanged.connect(self.on_setting_changed)
+        mic_layout.addWidget(self.mic_highpass_hz, 3, 2, 1, 2)
+
+        def _mic_slider_row(row: int, label: str, attr: str, tooltip: str):
+            mic_layout.addWidget(QLabel(label), row, 0)
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setRange(0, 100)
+            slider.setValue(50)
+            slider.setToolTip(tooltip)
+            value_label = QLabel("50")
+            value_label.setMinimumWidth(28)
+
+            def _update(v, s=slider, lbl=value_label):
+                lbl.setText(str(v))
+                self.on_setting_changed()
+
+            slider.valueChanged.connect(_update)
+            setattr(self, attr, slider)
+            setattr(self, f"{attr}_label", value_label)
+            mic_layout.addWidget(slider, row, 1, 1, 2)
+            mic_layout.addWidget(value_label, row, 3)
+
+        _mic_slider_row(
+            4,
+            "Noise reduction:",
+            "mic_noise_reduction",
+            "Spectral noise removal — higher = cleaner but can sound thinner",
+        )
+        _mic_slider_row(
+            5,
+            "Echo reduction:",
+            "mic_echo_reduction",
+            "Tames room echo and mic bleed — higher = drier voice",
+        )
+        _mic_slider_row(
+            6,
+            "Noise gate:",
+            "mic_noise_gate",
+            "Cuts quiet background between words — helps trailing echo",
+        )
+
+        self.mic_compressor_check = QCheckBox("Soft compressor (evens volume)")
+        self.mic_compressor_check.setChecked(True)
+        self.mic_compressor_check.toggled.connect(self.on_setting_changed)
+        mic_layout.addWidget(self.mic_compressor_check, 7, 0, 1, 4)
+
+        test_title = QLabel("Live preview (uses mic chosen on Video Editor tab — wear headphones)")
+        test_title.setStyleSheet("font-weight: bold; font-size: 11px; color: #333;")
+        mic_layout.addWidget(test_title, 8, 0, 1, 4)
+
+        test_btn_row = QHBoxLayout()
+        test_btn_row.setSpacing(4)
+        self.mic_live_start_btn = QPushButton("Start listening")
+        self.mic_live_start_btn.setToolTip(
+            "Hear your mic through the enhancement settings above while you speak"
+        )
+        self.mic_live_start_btn.clicked.connect(self._toggle_live_mic_preview)
+        test_btn_row.addWidget(self.mic_live_start_btn)
+        self.mic_save_btn = QPushButton("Save settings")
+        self.mic_save_btn.setToolTip("Save mic enhancement for all future slide recordings")
+        self.mic_save_btn.clicked.connect(self._save_mic_enhancement_settings)
+        test_btn_row.addWidget(self.mic_save_btn)
+        self.mic_reset_btn = QPushButton("Reset defaults")
+        self.mic_reset_btn.setToolTip("Restore recommended default enhancement values")
+        self.mic_reset_btn.clicked.connect(self._reset_mic_enhancement_settings)
+        test_btn_row.addWidget(self.mic_reset_btn)
+        mic_layout.addLayout(test_btn_row, 9, 0, 1, 4)
+
+        mic_layout.addWidget(QLabel("Monitor volume:"), 10, 0)
+        self.mic_monitor_volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.mic_monitor_volume_slider.setRange(0, 200)
+        self.mic_monitor_volume_slider.setValue(100)
+        self.mic_monitor_volume_slider.setToolTip(
+            "How loud you hear yourself during live preview — does not change saved slide audio"
+        )
+        self.mic_monitor_volume_slider.valueChanged.connect(self._on_live_mic_monitor_volume)
+        self.mic_monitor_volume_slider.valueChanged.connect(self.on_setting_changed)
+        mic_layout.addWidget(self.mic_monitor_volume_slider, 10, 1, 1, 2)
+        self.mic_monitor_volume_label = QLabel("100%")
+        self.mic_monitor_volume_label.setMinimumWidth(36)
+        mic_layout.addWidget(self.mic_monitor_volume_label, 10, 3)
+
+        self.mic_live_status = QLabel(
+            "Click Start listening, speak, and adjust sliders until it sounds right. "
+            "Then Save settings."
+        )
+        self.mic_live_status.setWordWrap(True)
+        self.mic_live_status.setStyleSheet("color: #666; font-size: 10px;")
+        mic_layout.addWidget(self.mic_live_status, 11, 0, 1, 4)
+
+        from voice_audio_settings import load_voice_enhancement
+        self.set_voice_enhancement(load_voice_enhancement())
+        self._sync_live_mic_buttons()
+
+        container_layout.addWidget(mic_group)
         
         # Timing and Screens combined
         timing_screens_group = QGroupBox("Timing & Screens")
@@ -269,6 +363,37 @@ class SettingsWidget(QWidget):
         self.apply_combo_box_styling(self.closing_screen_combo)
         
         container_layout.addWidget(timing_screens_group)
+
+        folders_group = QGroupBox("Draft Folders")
+        folders_layout = QGridLayout(folders_group)
+        folders_layout.setSpacing(4)
+        folders_layout.setContentsMargins(6, 6, 6, 6)
+
+        folders_layout.addWidget(QLabel("Drafts root folder:"), 0, 0)
+        self.drafts_folder_edit = QLineEdit()
+        self.drafts_folder_edit.setText("")
+        self.drafts_folder_edit.setPlaceholderText(
+            "e.g. D:/Videos/Drafts — outside this app folder"
+        )
+        self.drafts_folder_edit.setToolTip(
+            "Parent folder for all draft bundles. Images and voice recordings are stored "
+            "inside each draft subfolder here — never inside the app project directory."
+        )
+        self.drafts_folder_edit.textChanged.connect(self.on_setting_changed)
+        folders_layout.addWidget(self.drafts_folder_edit, 0, 1, 1, 3)
+
+        drafts_browse_btn = QPushButton("Browse…")
+        drafts_browse_btn.clicked.connect(self.browse_drafts_folder)
+        folders_layout.addWidget(drafts_browse_btn, 1, 0, 1, 2)
+
+        drafts_hint = QLabel(
+            "New Group asks for a draft folder here. Each draft has its own images/ and audio/ subfolders."
+        )
+        drafts_hint.setWordWrap(True)
+        drafts_hint.setStyleSheet("color: #666; font-size: 10px;")
+        folders_layout.addWidget(drafts_hint, 2, 0, 1, 4)
+
+        container_layout.addWidget(folders_group)
         
         # Output settings
         output_group = QGroupBox("Output Settings")
@@ -355,11 +480,11 @@ Video Formats:
         """)
         
         self.quality_combo.setToolTip("""
-Video Quality:
-• Low: Smaller file size, faster processing
-• Medium: Balanced quality and file size
-• High: Good quality for most purposes (recommended)
-• Ultra: Maximum quality, larger file size
+Output resolution (TikTok portrait examples):
+• 540p — Smaller files, faster export (540×960)
+• 720p — TikTok recommended (720×1280)
+• 1080p — Full HD (1080×1920)
+• 1080p Best encoding — Full HD with higher bitrate
         """)
         
         self.bg_combo.setToolTip("""
@@ -370,22 +495,35 @@ Text Background:
 • Blur: Blurred background effect
         """)
 
+    def _current_output_quality(self) -> str:
+        data = self.quality_combo.currentData()
+        if data:
+            return str(data)
+        from video_formats import normalize_output_quality
+        return normalize_output_quality(self.quality_combo.currentText())
+
+    def _sync_output_dimensions_from_quality(self):
+        from video_formats import resolve_output_dimensions
+        width, height = resolve_output_dimensions(
+            self.format_combo.currentText(),
+            self._current_output_quality(),
+        )
+        self.width_spin.setValue(width)
+        self.height_spin.setValue(height)
+
+    def on_quality_changed(self):
+        """Update stored dimensions when output quality or format changes."""
+        if self.format_combo.currentText() != 'Custom':
+            self._sync_output_dimensions_from_quality()
+        self.on_setting_changed()
+
     def on_format_changed(self):
         """Handle format change"""
         if self.format_combo.currentText() == 'Custom':
             self.custom_dimensions_group.setVisible(True)
         else:
             self.custom_dimensions_group.setVisible(False)
-            # Set predefined dimensions
-            if 'TikTok' in self.format_combo.currentText():
-                self.width_spin.setValue(1080)
-                self.height_spin.setValue(1920)
-            elif 'Instagram' in self.format_combo.currentText():
-                self.width_spin.setValue(1080)
-                self.height_spin.setValue(1080)
-            elif 'YouTube' in self.format_combo.currentText():
-                self.width_spin.setValue(1920)
-                self.height_spin.setValue(1080)
+            self._sync_output_dimensions_from_quality()
         
         self.on_setting_changed()
 
@@ -402,11 +540,42 @@ Text Background:
             )
             self.on_setting_changed()
 
+    def set_output_folder(self, folder: str, *, emit: bool = True) -> None:
+        """Update the output folder field (used when the active draft changes)."""
+        folder = (folder or "").strip()
+        self.output_folder_edit.blockSignals(True)
+        try:
+            self.output_folder_edit.setText(folder)
+        finally:
+            self.output_folder_edit.blockSignals(False)
+        if emit:
+            self.on_setting_changed()
+
     def browse_output_folder(self):
         """Browse for output folder"""
-        folder = QFileDialog.getExistingDirectory(self, "Select Output Folder")
+        start = self.output_folder_edit.text().strip()
+        folder = QFileDialog.getExistingDirectory(self, "Select Output Folder", start or "")
         if folder:
-            self.output_folder_edit.setText(folder)
+            self.set_output_folder(folder)
+
+    def get_drafts_folder_path(self) -> str:
+        path = self.drafts_folder_edit.text().strip()
+        if path:
+            return path
+        return os.path.join(os.path.expanduser("~"), "PocketLawyerDrafts")
+
+    def browse_drafts_folder(self):
+        """Browse for the root folder that will contain all draft bundles."""
+        start = self.get_drafts_folder_path()
+        if start and not os.path.isdir(start):
+            start = os.path.dirname(os.path.abspath(start)) or ""
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "Select Drafts Root Folder",
+            start or "",
+        )
+        if folder:
+            self.drafts_folder_edit.setText(folder)
 
     def on_transition_changed(self):
         """Handle transition type change and adjust duration accordingly"""
@@ -444,408 +613,114 @@ Text Background:
         # Emit settings changed signal
         self.settings_changed.emit()
     
+    def get_voice_enhancement(self) -> dict:
+        return {
+            "enabled": self.mic_enhance_enabled.isChecked(),
+            "gain": self.mic_gain_spin.value(),
+            "output_gain": self.mic_output_gain_spin.value(),
+            "noise_reduction": self.mic_noise_reduction.value(),
+            "highpass_enabled": self.mic_highpass_check.isChecked(),
+            "highpass_hz": self.mic_highpass_hz.value(),
+            "noise_gate": self.mic_noise_gate.value(),
+            "echo_reduction": self.mic_echo_reduction.value(),
+            "compressor": self.mic_compressor_check.isChecked(),
+        }
+
+    def set_voice_enhancement(self, settings: dict) -> None:
+        from voice_audio_settings import normalize_voice_enhancement
+
+        cfg = normalize_voice_enhancement(settings)
+        self.mic_enhance_enabled.setChecked(cfg["enabled"])
+        self.mic_gain_spin.setValue(cfg["gain"])
+        self.mic_output_gain_spin.setValue(cfg.get("output_gain", 3.5))
+        self.mic_noise_reduction.setValue(cfg["noise_reduction"])
+        self.mic_noise_reduction_label.setText(str(cfg["noise_reduction"]))
+        self.mic_echo_reduction.setValue(cfg["echo_reduction"])
+        self.mic_echo_reduction_label.setText(str(cfg["echo_reduction"]))
+        self.mic_noise_gate.setValue(cfg["noise_gate"])
+        self.mic_noise_gate_label.setText(str(cfg["noise_gate"]))
+        self.mic_highpass_check.setChecked(cfg["highpass_enabled"])
+        self.mic_highpass_hz.setValue(cfg["highpass_hz"])
+        self.mic_compressor_check.setChecked(cfg["compressor"])
+    
     def on_setting_changed(self):
         """Handle setting change"""
         self.settings_changed.emit()
-        
-    def on_voice_changed(self):
-        """Handle voice change"""
-        self.on_setting_changed()
-        
-    def preview_voice(self):
-        """Preview the selected voice"""
-        if self.is_preview_playing:
-            # Stop the preview
-            self.stop_preview()
+        if self._live_mic.is_active():
+            self._live_mic.set_settings(self.get_voice_enhancement())
+
+    def _sync_live_mic_buttons(self) -> None:
+        active = self._live_mic.is_active()
+        self.mic_live_start_btn.setText("Stop listening" if active else "Start listening")
+        self.mic_save_btn.setEnabled(True)
+        self.mic_reset_btn.setEnabled(True)
+
+    def _on_live_mic_status(self, message: str) -> None:
+        self.mic_live_status.setText(message)
+
+    def _on_live_mic_active_changed(self, _active: bool) -> None:
+        self._sync_live_mic_buttons()
+
+    def _on_live_mic_monitor_volume(self, value: int) -> None:
+        self.mic_monitor_volume_label.setText(f"{value}%")
+        self._live_mic.set_monitor_volume(value / 100.0)
+
+    def _toggle_live_mic_preview(self) -> None:
+        if self._live_mic.is_active():
+            self._live_mic.stop()
+            self.mic_live_status.setText("Stopped. Click Save settings when you are happy with the sound.")
             return
-            
-        try:
-            from tts_engines import tts_manager
-            import threading
-            import tempfile
-            import os
-            
-            def speak_preview():
-                try:
-                    # Get selected voice info
-                    selected_voice = self.voice_combo.currentText()
-                    voice_info = self.voice_mapping.get(selected_voice, {})
-                    
-                    # Check if this is a separator or invalid selection
-                    if not voice_info or selected_voice.startswith("──────────"):
-                        print("DEBUG: Invalid voice selection for preview")
-                        return
-                    
-                    # Get engine name and voice ID
-                    engine_name = voice_info.get('engine_name', 'Microsoft Edge (Free)')
-                    voice_id = voice_info.get('voice_id')
-                    
-                    # Preview text
-                    preview_text = "Hello, this is a preview of the selected voice. How does it sound?"
-                    
-                    with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as temp_file:
-                        temp_path = temp_file.name
-                    
-                    # Get current speed setting
-                    current_speed = self.speed_spin.value()
-                    print(f"DEBUG: Preview voice - Speed setting: {current_speed}")
-                    
-                    # Get current pitch setting
-                    current_pitch = self.pitch_spin.value()
-                    print(f"DEBUG: Preview voice - Pitch setting: {current_pitch}")
-                    
-                    # Generate speech using the appropriate engine
-                    success = tts_manager.generate_speech(
-                        text=preview_text,
-                        engine_name=engine_name,
-                        voice_id=voice_id,
-                        output_path=temp_path,
-                        rate=current_speed,
-                        volume=1.0,  # Use default volume
-                        pitch=current_pitch
-                    )
-                    
-                    play_path = temp_path
-                    if not (success and os.path.exists(play_path) and os.path.getsize(play_path) > 0):
-                        wav_path = os.path.splitext(temp_path)[0] + ".wav"
-                        if os.path.exists(wav_path) and os.path.getsize(wav_path) > 0:
-                            play_path = wav_path
-                            success = True
+        self._live_mic.set_monitor_volume(self.mic_monitor_volume_slider.value() / 100.0)
+        self._live_mic.start(self.get_voice_enhancement())
 
-                    if success and os.path.exists(play_path):
-                        import subprocess
-                        import platform
+    def _save_mic_enhancement_settings(self) -> None:
+        from voice_audio_settings import save_voice_enhancement
 
-                        if platform.system() == "Windows":
-                            os.startfile(play_path)
-                        elif platform.system() == "Darwin":
-                            subprocess.run(["afplay", play_path])
-                        else:
-                            subprocess.run(["aplay", play_path])
-
-                        import time
-                        time.sleep(3)
-                        for path in {temp_path, os.path.splitext(temp_path)[0] + ".wav"}:
-                            try:
-                                if os.path.exists(path):
-                                    os.unlink(path)
-                            except OSError:
-                                pass
-                    else:
-                        from PyQt6.QtCore import QMetaObject, Qt, Q_ARG
-                        QMetaObject.invokeMethod(
-                            self,
-                            "_show_preview_voice_error",
-                            Qt.ConnectionType.QueuedConnection,
-                        )
-
-                    self.preview_btn.setText("Preview Voice")
-                    self.is_preview_playing = False
-                    
-                except Exception as e:
-                    print(f"DEBUG: Error in voice preview: {e}")
-                    self.preview_btn.setText("Preview Voice")
-                    self.is_preview_playing = False
-            
-            # Start preview in a separate thread
-            self.preview_thread = threading.Thread(target=speak_preview)
-            self.preview_thread.daemon = True
-            self.preview_thread.start()
-            
-            # Update UI
-            self.preview_btn.setText("Stop Preview")
-            self.is_preview_playing = True
-            
-        except Exception as e:
-            print(f"DEBUG: Error starting voice preview: {e}")
-            self.preview_btn.setText("Preview Voice")
-            self.is_preview_playing = False
-    
-    @pyqtSlot()
-    def _show_preview_voice_error(self):
-        QMessageBox.warning(
-            self,
-            "Preview Voice",
-            "Could not generate preview audio. Edge TTS may be blocked on your network — "
-            "try selecting a System Voice (Offline) option instead.",
+        save_voice_enhancement(self.get_voice_enhancement())
+        self.settings_changed.emit()
+        self.mic_live_status.setText(
+            "Mic settings saved — they will apply to all future slide recordings."
         )
 
-    def stop_preview(self):
-        """Stop the voice preview"""
-        try:
-            # Stop the current preview engine if it exists
-            if hasattr(self, 'current_preview_engine') and self.current_preview_engine:
-                try:
-                    self.current_preview_engine.stop()
-                except:
-                    pass
-                self.current_preview_engine = None
-            
-            # Reset the UI state
-            self.is_preview_playing = False
-            self.preview_btn.setText("Preview Voice")
-            print("DEBUG: Voice preview stopped")
-        except Exception as e:
-            print(f"DEBUG: Error stopping voice preview: {e}")
-    
-    def load_available_voices(self):
-        """Load available voices from multiple TTS engines, prioritizing free options"""
-        try:
-            from tts_engines import tts_manager
-            
-            self.voice_combo.clear()
-            self.voice_mapping = {}
-            
-            # Get available engines
-            engines = tts_manager.get_available_engines()
-            print(f"DEBUG: Found {len(engines)} TTS engines")
-            
-            free_voices = {}
-            paid_voices = {}
-            
-            # Load voices from each engine, separating free and paid
-            for engine in engines:
-                print(f"DEBUG: Loading voices from {engine.name}")
-                voices = engine.get_available_voices()
-                for voice in voices:
-                    is_free = voice.get('is_free', engine.is_free)
-                    free_indicator = " (FREE)" if is_free else ""
-                    display_name = f"{engine.name} - {voice['name']}{free_indicator}"
-                    voice_info = {
-                        'engine_name': engine.name,
-                        'voice_id': voice['id'],
-                        'gender': voice.get('gender', 'Unknown'),
-                        'base_rate': 1.0,
-                        'pitch_offset': 0,
-                        'volume': 1.0,
-                        'is_free': is_free,
-                    }
-                    if is_free:
-                        free_voices[display_name] = voice_info
-                    else:
-                        paid_voices[display_name] = voice_info
-                    print(f"DEBUG: Added voice: {display_name} ({'FREE' if is_free else 'PAID'})")
+    def _reset_mic_enhancement_settings(self) -> None:
+        from voice_audio_settings import DEFAULT_VOICE_ENHANCEMENT
 
-            if not free_voices and not paid_voices:
-                raise RuntimeError("No voices returned from TTS engines")
-            
-            # Add free voices first, then paid voices
-            all_voices = {**free_voices, **paid_voices}
-            
-            # Populate combo box with free voices first
-            for voice_name, voice_info in free_voices.items():
-                self.voice_combo.addItem(voice_name)
-                self.voice_mapping[voice_name] = voice_info
-            
-            # Add a separator if we have both free and paid voices
-            if free_voices and paid_voices:
-                self.voice_combo.addItem("────────── PREMIUM VOICES ──────────")
-                self.voice_mapping["────────── PREMIUM VOICES ──────────"] = None
-            
-            # Add paid voices
-            for voice_name, voice_info in paid_voices.items():
-                self.voice_combo.addItem(voice_name)
-                self.voice_mapping[voice_name] = voice_info
-            
-            print(f"DEBUG: Total voices loaded: {len(all_voices)} ({len(free_voices)} free, {len(paid_voices)} paid)")
-            
-            # Set default selection to first free voice
-            if self.voice_combo.count() > 0:
-                self.voice_combo.setCurrentIndex(0)
-                
-        except Exception as e:
-            print(f"DEBUG: Error loading voices: {e}")
-            # Fallback to basic voices
-            self._add_fallback_voices()
-    
-    def _detect_ms_speech_voices(self):
-        """Detect Microsoft Speech Platform voices from registry"""
-        voices = {}
-        try:
-            import winreg
-            
-            # Microsoft Speech Platform registry paths
-            registry_paths = [
-                r"SOFTWARE\Microsoft\Speech\Voices\Tokens",
-                r"SOFTWARE\WOW6432Node\Microsoft\Speech\Voices\Tokens",
-                r"SOFTWARE\Microsoft\Speech Server\v11.0\Voices\Tokens"
-            ]
-            
-            for base_path in registry_paths:
-                try:
-                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base_path) as key:
-                        i = 0
-                        while True:
-                            try:
-                                voice_key_name = winreg.EnumKey(key, i)
-                                voice_key_path = f"{base_path}\\{voice_key_name}"
-                                
-                                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, voice_key_path) as voice_key:
-                                    try:
-                                        # Get voice name
-                                        voice_name = winreg.QueryValueEx(voice_key, "")[0]
-                                        
-                                        # Get voice attributes
-                                        try:
-                                            with winreg.OpenKey(voice_key, "Attributes") as attr_key:
-                                                try:
-                                                    gender = winreg.QueryValueEx(attr_key, "Gender")[0]
-                                                    age = winreg.QueryValueEx(attr_key, "Age")[0]
-                                                    language = winreg.QueryValueEx(attr_key, "Language")[0]
-                                                    
-                                                    # Create a clean name
-                                                    clean_name = self._clean_voice_name(voice_name)
-                                                    # Check for English language codes (409=US, 809=UK, 1009=CA)
-                                                    if str(language) in ['409', '809', '1009'] or "en" in str(language).lower():
-                                                        voices[clean_name] = {
-                                                            'id': voice_key_name,
-                                                            'name': voice_name,
-                                                            'gender': gender,
-                                                            'age': age,
-                                                            'language': language,
-                                                            'rate': 150,
-                                                            'pitch': 0,
-                                                            'volume': 1.0
-                                                        }
-                                                except:
-                                                    # If attributes not found, still add the voice
-                                                    clean_name = self._clean_voice_name(voice_name)
-                                                    voices[clean_name] = {
-                                                        'id': voice_key_name,
-                                                        'name': voice_name,
-                                                        'rate': 150,
-                                                        'pitch': 0,
-                                                        'volume': 1.0
-                                                    }
-                                        except:
-                                            # If Attributes subkey doesn't exist
-                                            clean_name = self._clean_voice_name(voice_name)
-                                            voices[clean_name] = {
-                                                'id': voice_key_name,
-                                                'name': voice_name,
-                                                'rate': 150,
-                                                'pitch': 0,
-                                                'volume': 1.0
-                                            }
-                                            
-                                    except:
-                                        pass  # Skip if we can't read the voice name
-                                        
-                                i += 1
-                            except WindowsError:
-                                break  # No more keys
-                                
-                except WindowsError:
-                    continue  # Registry path doesn't exist
-                    
-        except Exception as e:
-            print(f"DEBUG: Error detecting MS Speech voices: {e}")
-            
-        return voices
-    
-    def _clean_voice_name(self, voice_name):
-        """Clean up voice names for display"""
-        if not voice_name:
-            return "Unknown Voice"
-            
-        # Extract voice name from different patterns
-        import re
-        
-        # Pattern 1: "Microsoft David Desktop - English (United States)" -> "David (US)"
-        match = re.search(r'Microsoft\s+(\w+)\s+Desktop.*?\(([^)]+)\)', voice_name)
-        if match:
-            name = match.group(1)
-            region = match.group(2)
-            if 'United States' in region:
-                return f"{name} (US)"
-            elif 'Great Britain' in region:
-                return f"{name} (UK)"
-            else:
-                return f"{name} (English)"
-        
-        # Pattern 2: "Microsoft Server Speech Text to Speech Voice (en-US, Helen)" -> "Helen (US)"
-        match = re.search(r'Microsoft\s+Server\s+Speech\s+Text\s+to\s+Speech\s+Voice\s*\([^,]+,\s*(\w+)\)', voice_name)
-        if match:
-            name = match.group(1)
-            if 'en-US' in voice_name:
-                return f"{name} (US)"
-            elif 'en-GB' in voice_name:
-                return f"{name} (UK)"
-            elif 'en-CA' in voice_name:
-                return f"{name} (CA)"
-            else:
-                return f"{name} (English)"
-        
-        # Pattern 3: Registry-style names like "TTS_MS_EN-US_DAVID_11.0" -> "David (US)"
-        match = re.search(r'TTS_MS_EN-([A-Z]{2})_(\w+)_', voice_name)
-        if match:
-            region = match.group(1)
-            name = match.group(2)
-            if region == 'US':
-                return f"{name} (US)"
-            elif region == 'GB':
-                return f"{name} (UK)"
-            elif region == 'CA':
-                return f"{name} (CA)"
-            else:
-                return f"{name} (English)"
-        
-        # Fallback: try to extract any word that looks like a name
-        words = voice_name.replace('_', ' ').replace('-', ' ').split()
-        for word in words:
-            if word.isalpha() and len(word) > 2 and word not in ['Microsoft', 'Desktop', 'English', 'United', 'States', 'Great', 'Britain', 'Server', 'Speech', 'Text', 'Voice']:
-                if 'US' in voice_name or 'United States' in voice_name:
-                    return f"{word} (US)"
-                elif 'UK' in voice_name or 'Great Britain' in voice_name:
-                    return f"{word} (UK)"
-                elif 'CA' in voice_name or 'Canada' in voice_name:
-                    return f"{word} (CA)"
-                else:
-                    return f"{word} (English)"
-        
-        return "Unknown Voice"
-    
-    def _add_fallback_voices(self):
-        """Add fallback voices when engine discovery fails."""
-        self.voice_combo.clear()
-        self.voice_mapping = {}
+        reply = QMessageBox.question(
+            self,
+            "Reset mic settings",
+            "Restore all microphone enhancement controls to their default values?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self.set_voice_enhancement(DEFAULT_VOICE_ENHANCEMENT)
+        if self._live_mic.is_active():
+            self._live_mic.set_settings(self.get_voice_enhancement())
+        self.on_setting_changed()
+        self.mic_live_status.setText("Defaults restored. Adjust sliders or Save settings when ready.")
 
-        for display, engine, voice_id in (
-            ("Microsoft Edge (Free) - Guy (US Male) (FREE)", "Microsoft Edge (Free)", "en-US-GuyNeural"),
-            ("Microsoft Edge (Free) - Jenny (US Female) (FREE)", "Microsoft Edge (Free)", "en-US-JennyNeural"),
-            ("Microsoft Edge (Free) - Sonia (British Female) (FREE)", "Microsoft Edge (Free)", "en-GB-SoniaNeural"),
-        ):
-            self.voice_combo.addItem(display)
-            self.voice_mapping[display] = {
-                'engine_name': engine,
-                'voice_id': voice_id,
-                'base_rate': 1.0,
-                'pitch_offset': 0,
-                'volume': 1.0,
-                'is_free': True,
-            }
+    def stop_live_mic_preview(self) -> None:
+        self._live_mic.stop()
 
-        if self.voice_combo.count() > 0:
-            self.voice_combo.setCurrentIndex(0)
-
+    def stop_mic_test(self) -> None:
+        self.stop_live_mic_preview()
 
     def get_settings(self):
         """Get current settings"""
         return {
+            'voice_source': 'recorded',
+            'skip_audio_mux': False,
+            'caption_from_voice': True,
             'transition': self.transition_combo.currentText().lower(),
             'transition_duration': self.transition_duration_spin.value(),
             'width': self.width_spin.value(),
             'height': self.height_spin.value(),
             'fps': self.fps_spin.value(),
-            'quality': self.quality_combo.currentText().lower(),
+            'quality': self._current_output_quality(),
             'background': self.bg_combo.currentText().lower(),
             'background_color': self.bg_color,
             'padding': self.padding_spin.value(),
-            'voice': self.voice_combo.currentText(),
-            'speed': self.speed_spin.value(),
-            'pitch': self.pitch_spin.value(),
             'text_display': self.get_text_display_mode(),
-
             'duration': self.duration_spin.value(),
             'pause': self.pause_spin.value(),
             'add_opening_screen': self.opening_screen_combo.currentText() == 'Enabled',
@@ -854,134 +729,26 @@ Text Background:
             'closing_duration': self.closing_duration_spin.value(),
             'output_format': self.output_format_combo.currentText().lower(),
             'output_folder': self.output_folder_edit.text(),
-            'format': self.format_combo.currentText()
+            'format': self.format_combo.currentText(),
+            'voice_enhancement': self.get_voice_enhancement(),
+            'folders': {
+                'drafts': self.get_drafts_folder_path(),
+                'last_video_output': self.output_folder_edit.text().strip(),
+            },
+            'mic_monitor_volume': self.mic_monitor_volume_slider.value(),
         }
     
     def get_text_display_mode(self):
-        """Get the current text display mode"""
         if self.text_display_all_radio.isChecked():
             return 'show_all'
-        elif self.text_display_progressive_radio.isChecked():
+        if self.text_display_progressive_radio.isChecked():
             return 'frame_progressive'
-        elif self.text_display_highlight_radio.isChecked():
+        if self.text_display_highlight_radio.isChecked():
             return 'highlight'
-        else:
-            return 'show_all'  # Default fallback
-    
-    def get_voice_config(self):
-        """Get the voice configuration for the currently selected voice"""
-        current_voice = self.voice_combo.currentText()
-        print(f"DEBUG: get_voice_config - Current voice: '{current_voice}'")
-        print(f"DEBUG: get_voice_config - Has voice_mapping: {hasattr(self, 'voice_mapping')}")
-        if hasattr(self, 'voice_mapping'):
-            print(f"DEBUG: get_voice_config - Voice mapping keys: {list(self.voice_mapping.keys())}")
-            print(f"DEBUG: get_voice_config - Current voice in mapping: {current_voice in self.voice_mapping}")
-        
-        if hasattr(self, 'voice_mapping') and current_voice in self.voice_mapping:
-            voice_config = self.voice_mapping[current_voice]
-            print(f"DEBUG: get_voice_config - Found voice config: {voice_config}")
-            if voice_config is None or current_voice.startswith("──────────"):
-                print(f"DEBUG: get_voice_config - Separator selected, using first valid voice")
-                return self._first_valid_voice_config()
-            if voice_config.get('voice_id'):
-                print(f"DEBUG: get_voice_config - Returning voice config: {voice_config}")
-                return voice_config
+        return 'show_all'
 
-        print(f"DEBUG: get_voice_config - Resolving first valid voice")
-        return self._first_valid_voice_config()
-
-    def _first_valid_voice_config(self):
-        if hasattr(self, 'voice_mapping'):
-            for name, cfg in self.voice_mapping.items():
-                if cfg and cfg.get('voice_id') and not str(name).startswith("──────────"):
-                    return cfg
-        return {
-            'engine_name': 'Microsoft Edge (Free)',
-            'voice_id': 'en-US-GuyNeural',
-            'base_rate': 1.0,
-            'pitch_offset': 0,
-            'volume': 1.0,
-            'is_free': True,
-        }
-    
-    def show_voice_installation_help(self):
-        """Show help dialog for installing additional voices"""
-        from PyQt6.QtWidgets import QMessageBox, QDialog, QVBoxLayout, QTextEdit, QPushButton, QHBoxLayout
-        
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Install Additional Voices")
-        dialog.setModal(True)
-        dialog.setFixedSize(600, 500)
-        
-        layout = QVBoxLayout(dialog)
-        
-        # Help text
-        help_text = QTextEdit()
-        help_text.setReadOnly(True)
-        help_text.setHtml("""
-        <h2>How to Install Additional TTS Voices</h2>
-        
-        <h3>🚀 EASY OPTION: Use the Voice Installer Script</h3>
-        <p><b>Step 1:</b> Close this application</p>
-        <p><b>Step 2:</b> Open Command Prompt in this folder</p>
-        <p><b>Step 3:</b> Run: <code>python install_voices.py</code></p>
-        <p><b>Step 4:</b> Choose which voices to install</p>
-        <p><b>Step 5:</b> Restart this application</p>
-        
-        <h3>Option 1: Microsoft Speech Platform Voices (Manual)</h3>
-        <p><b>Step 1:</b> Download Microsoft Speech Platform Runtime</p>
-        <p>• Go to: <a href="https://www.microsoft.com/en-us/download/details.aspx?id=27224">Microsoft Speech Platform Download</a></p>
-        <p>• Download "Microsoft Speech Platform - Runtime (Version 11)"</p>
-        
-        <p><b>Step 2:</b> Download Voice Packages</p>
-        <p>• From the same page, download voice packages like:</p>
-        <ul>
-        <li>Microsoft Speech Platform - Voice (en-US, Helen) - Female</li>
-        <li>Microsoft Speech Platform - Voice (en-US, George) - Male</li>
-        <li>Microsoft Speech Platform - Voice (en-GB, Susan) - British Female</li>
-        <li>Microsoft Speech Platform - Voice (en-GB, James) - British Male</li>
-        </ul>
-        
-        <p><b>Step 3:</b> Install</p>
-        <p>• Install Runtime first, then voice packages</p>
-        <p>• Restart the application after installation</p>
-        
-        <h3>Option 2: Windows Built-in Voices</h3>
-        <p><b>Step 1:</b> Open Windows Settings</p>
-        <p><b>Step 2:</b> Go to Time & Language → Speech</p>
-        <p><b>Step 3:</b> Click "Add voices" under Speech section</p>
-        <p><b>Step 4:</b> Download additional English voices:</p>
-        <ul>
-        <li>English (United States) - Jenny, Tony</li>
-        <li>English (United Kingdom) - Maisie, Ryan</li>
-        <li>English (Australia) - Natasha, William</li>
-        </ul>
-        
-        <p><b>Note:</b> After installing new voices, restart the application to detect them.</p>
-        """)
-        
-        layout.addWidget(help_text)
-        
-        # Buttons
-        button_layout = QHBoxLayout()
-        
-        open_link_btn = QPushButton("Open Download Page")
-        open_link_btn.clicked.connect(lambda: self.open_voice_download_page())
-        button_layout.addWidget(open_link_btn)
-        
-        button_layout.addStretch()
-        
-        close_btn = QPushButton("Close")
-        close_btn.clicked.connect(dialog.accept)
-        button_layout.addWidget(close_btn)
-        
-        layout.addLayout(button_layout)
-        dialog.exec()
-    
-    def open_voice_download_page(self):
-        """Open the Microsoft Speech Platform download page"""
-        import webbrowser
-        webbrowser.open("https://www.microsoft.com/en-us/download/details.aspx?id=27224")
+    def stop_preview(self):
+        self.stop_live_mic_preview()
 
     def set_settings(self, settings):
         """Set settings from saved data"""
@@ -1008,8 +775,9 @@ Text Background:
         if 'fps' in settings:
             self.fps_spin.setValue(settings['fps'])
         if 'quality' in settings:
-            quality = settings['quality'].title()
-            index = self.quality_combo.findText(quality)
+            from video_formats import normalize_output_quality
+            quality_key = normalize_output_quality(settings['quality'])
+            index = self.quality_combo.findData(quality_key)
             if index >= 0:
                 self.quality_combo.setCurrentIndex(index)
         
@@ -1028,21 +796,6 @@ Text Background:
         
         if 'padding' in settings:
             self.padding_spin.setValue(settings['padding'])
-        
-        # Set voice settings
-        if 'voice' in settings:
-            voice = settings['voice']
-            index = self.voice_combo.findText(voice)
-            if index >= 0:
-                self.voice_combo.setCurrentIndex(index)
-            elif self.voice_combo.count() > 0:
-                self.voice_combo.setCurrentIndex(0)
-        
-        if 'speed' in settings:
-            self.speed_spin.setValue(settings['speed'])
-            
-        if 'pitch' in settings:
-            self.pitch_spin.setValue(settings['pitch'])
         
         # Set text display mode
         if 'text_display' in settings:
@@ -1090,13 +843,37 @@ Text Background:
                 self.output_format_combo.setCurrentIndex(index)
         
         if 'output_folder' in settings:
-            self.output_folder_edit.setText(settings['output_folder'])
+            self.output_folder_edit.blockSignals(True)
+            try:
+                self.output_folder_edit.setText(settings['output_folder'])
+            finally:
+                self.output_folder_edit.blockSignals(False)
+
+        if 'folders' in settings and isinstance(settings['folders'], dict):
+            drafts = settings['folders'].get('drafts')
+            if drafts is not None and str(drafts).strip():
+                self.drafts_folder_edit.blockSignals(True)
+                try:
+                    self.drafts_folder_edit.setText(str(drafts))
+                finally:
+                    self.drafts_folder_edit.blockSignals(False)
             
         if 'format' in settings:
             format_name = settings['format']
             index = self.format_combo.findText(format_name)
             if index >= 0:
                 self.format_combo.setCurrentIndex(index)
+
+        if 'voice_enhancement' in settings:
+            self.set_voice_enhancement(settings['voice_enhancement'])
+
+        if 'mic_monitor_volume' in settings:
+            self.mic_monitor_volume_slider.blockSignals(True)
+            try:
+                self.mic_monitor_volume_slider.setValue(int(settings['mic_monitor_volume']))
+                self.mic_monitor_volume_label.setText(f"{int(settings['mic_monitor_volume'])}%")
+            finally:
+                self.mic_monitor_volume_slider.blockSignals(False)
 
     def reset_settings(self):
         """Reset to default settings"""
@@ -1107,12 +884,9 @@ Text Background:
         self.width_spin.setValue(1080)
         self.height_spin.setValue(1920)
         self.fps_spin.setValue(30)
-        self.quality_combo.setCurrentIndex(2)  # High
+        self.quality_combo.setCurrentIndex(1)  # 720p — TikTok recommended
         self.bg_combo.setCurrentIndex(0)
         self.padding_spin.setValue(10)
-        self.voice_combo.setCurrentIndex(0)  # Google US English (Male)
-        self.speed_spin.setValue(0.7)
-        self.pitch_spin.setValue(0.0)
         
         # Reset text display mode to default
         self.text_display_all_radio.setChecked(True)
@@ -1125,6 +899,10 @@ Text Background:
         self.closing_duration_spin.setValue(2.0)
         self.output_format_combo.setCurrentIndex(0)
         self.output_folder_edit.setText("output")
+        self.drafts_folder_edit.setText("")
+
+        from voice_audio_settings import DEFAULT_VOICE_ENHANCEMENT
+        self.set_voice_enhancement(DEFAULT_VOICE_ENHANCEMENT)
         
         # Reset colors
         self.bg_color = (0, 0, 0, 128)
@@ -1138,7 +916,6 @@ Text Background:
         self.apply_combo_box_styling(self.format_combo)
         self.apply_combo_box_styling(self.quality_combo)
         self.apply_combo_box_styling(self.bg_combo)
-        self.apply_combo_box_styling(self.voice_combo)
         self.apply_combo_box_styling(self.output_format_combo)
         self.apply_combo_box_styling(self.opening_screen_combo)
         self.apply_combo_box_styling(self.closing_screen_combo)

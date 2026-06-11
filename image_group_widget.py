@@ -3,43 +3,39 @@ Image Group Widget for Desktop Video Uploader Application
 """
 
 import os
+import tempfile
+import threading
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, 
-                             QLabel, QTextEdit, QListWidget, QListWidgetItem,
+                             QLabel, QListWidget, QListWidgetItem, QTextEdit,
                              QFrame, QFileDialog, QMessageBox, QComboBox, QSlider, QSizePolicy, QCheckBox,
-                             QColorDialog)
-from PyQt6.QtCore import pyqtSignal, Qt, QSize, QPoint
-from PyQt6.QtGui import QPixmap, QIcon, QDragEnterEvent, QDropEvent, QTextCharFormat, QColor, QFont, QFontMetrics
+                             QColorDialog, QButtonGroup)
+from PyQt6.QtCore import pyqtSignal, Qt, QSize, QPoint, pyqtSlot, QTimer
+from PyQt6.QtGui import QPixmap, QIcon, QDragEnterEvent, QDropEvent, QColor, QFont, QFontMetrics
+
+from slide_audio import resolve_slide_audio, slide_has_recording
+from slide_text_layout import (
+    default_text_box as _default_text_box,
+    default_text_boxes as _default_text_boxes,
+    default_text_boxes_for_format as _default_text_boxes_for_format,
+    is_landscape_format as _is_landscape_format,
+    normalize_texts_boxes as _normalize_texts_boxes,
+    split_caption_text,
+    is_dual_caption,
+)
+from slide_voice_widget import ImageVoicePanel
+from speech_to_text import TranscriptionResult, transcribe_audio
 
 
-NUM_TEXT_BOXES = 2
 DEFAULT_TEXT_ALIGN = "center"
 DEFAULT_TEXT_COLOR = "#FFFFFF"
 
 
-def _default_text_box() -> dict:
-    return _default_text_boxes()[0]
-
-
-def _default_text_boxes() -> list[dict]:
-    return [
-        {"x": 0.05, "y": 0.68, "w": 0.9, "h": 0.28},
-        {"x": 0.05, "y": 0.05, "w": 0.9, "h": 0.18},
-    ]
-
-
-def _normalize_texts_boxes(data: dict) -> tuple[list[str], list[dict]]:
-    texts = data.get("texts")
-    if texts is None:
-        texts = [data.get("text", ""), data.get("text2", "")]
-    texts = list(texts) + [""] * NUM_TEXT_BOXES
-    texts = texts[:NUM_TEXT_BOXES]
-    boxes = data.get("text_boxes")
-    if boxes is None:
-        defaults = _default_text_boxes()
-        boxes = [dict(data.get("text_box", defaults[0])), dict(data.get("text_box2", defaults[1]))]
-    boxes = [dict(b) for b in boxes] + [dict(_default_text_boxes()[i]) for i in range(len(boxes), NUM_TEXT_BOXES)]
-    boxes = boxes[:NUM_TEXT_BOXES]
-    return texts, boxes
+def _walk_ancestor_widgets(start: QWidget | None):
+    """Walk up the widget tree (parentWidget avoids self.parent attribute shadowing)."""
+    widget = start
+    while widget is not None:
+        yield widget
+        widget = widget.parentWidget()
 
 
 class ImageGroupWidget(QWidget):
@@ -48,12 +44,27 @@ class ImageGroupWidget(QWidget):
     data_changed = pyqtSignal()
     image_selected = pyqtSignal(str)  # Signal emitted when an image is selected
     font_changed = pyqtSignal(str)  # Signal emitted when font is changed
+    _transcription_ready = pyqtSignal(int, object)
+    _transcription_failed = pyqtSignal(str, bool)
     
-    def __init__(self, group_number=1, parent=None):
+    def __init__(
+        self,
+        group_number=1,
+        parent=None,
+        *,
+        draft_json_path: str | None = None,
+        shared_bundle: bool = False,
+        editing_enabled: bool | None = None,
+    ):
         super().__init__(parent)
         self.group_number = group_number
+        self.group_index = group_number - 1
+        self.is_placeholder = False
+        self._placeholder_audio_dir: str | None = None
         self.images = []
         self.text = ""
+        self.texts = ["", ""]
+        self.dual_caption = False
         self.font = "Arial"  # Default font
         self.font_size = 32  # Default font size (reduced to fit new 40px maximum)
         self.font_bold = True
@@ -71,6 +82,13 @@ class ImageGroupWidget(QWidget):
         self.text_boxes = _default_text_boxes()
         self.text_box = self.text_boxes[0]
         self.active_text_index = 0
+        self._transcription_generation: dict[int, int] = {}
+        self._transcription_threads: dict[int, threading.Thread] = {}
+        self.draft_json_path: str | None = None
+        self.bundle_dir: str | None = None
+        self.shared_bundle = False
+        self.add_images_btn = None
+        self.drop_frame = None
         
         # Spell checking and text overflow detection
         self.spell_checker = None
@@ -87,7 +105,22 @@ class ImageGroupWidget(QWidget):
         print(f"DEBUG: Widget is window: {self.isWindow()}")
         print(f"DEBUG: Widget window flags: {self.windowFlags()}")
         
+        if draft_json_path:
+            self._bind_draft_workspace(draft_json_path, shared_bundle=shared_bundle)
+        elif editing_enabled is False:
+            self._placeholder_audio_dir = tempfile.mkdtemp(prefix="placeholder_audio_")
+            self.is_placeholder = True
+
+        self.editing_enabled = (
+            editing_enabled if editing_enabled is not None else bool(draft_json_path)
+        )
+
         self.setup_ui()
+
+        self.update_group_header()
+        self.set_editing_enabled(self.editing_enabled)
+        self._transcription_ready.connect(self._finish_transcription)
+        self._transcription_failed.connect(self._fail_transcription)
         
         # Initialize spell checker
         self.initialize_spell_checker()
@@ -99,8 +132,8 @@ class ImageGroupWidget(QWidget):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(10)
         
-        # Group header
-        self.header = QLabel(f"Image group #{self.group_number}")
+        # Draft folder name (replaces "Image group #N")
+        self.header = QLabel(self._draft_folder_display_name())
         self.header.setStyleSheet("""
             QLabel {
                 font-weight: bold;
@@ -112,27 +145,33 @@ class ImageGroupWidget(QWidget):
             }
         """)
         layout.addWidget(self.header)
-
+        
         columns_layout = QHBoxLayout()
         columns_layout.setSpacing(12)
         left_column = QVBoxLayout()
         left_column.setSpacing(8)
+        middle_column = QVBoxLayout()
+        middle_column.setSpacing(8)
         right_column = QVBoxLayout()
         right_column.setSpacing(8)
 
         self.create_drop_area(left_column)
-        self.create_text_content_column(left_column)
-        self.create_text_style_column(right_column)
+        self.create_text_style_column(left_column)
+        self.create_caption_column(middle_column)
         self.create_images_list(right_column)
 
         left_wrap = QWidget()
         left_wrap.setLayout(left_column)
+        middle_wrap = QWidget()
+        middle_wrap.setLayout(middle_column)
         right_wrap = QWidget()
         right_wrap.setLayout(right_column)
-        left_wrap.setMinimumWidth(300)
-        right_wrap.setMinimumWidth(300)
+        left_wrap.setMinimumWidth(240)
+        middle_wrap.setMinimumWidth(220)
+        right_wrap.setMinimumWidth(280)
 
         columns_layout.addWidget(left_wrap, 1)
+        columns_layout.addWidget(middle_wrap, 1)
         columns_layout.addWidget(right_wrap, 1)
         layout.addLayout(columns_layout, 1)
         
@@ -169,7 +208,7 @@ class ImageGroupWidget(QWidget):
         drop_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         # Drop label
-        drop_label = QLabel("Drop images here")
+        drop_label = QLabel("Drop images here (after draft folder is set)")
         drop_label.setStyleSheet("""
             QLabel {
                 color: #666;
@@ -181,6 +220,7 @@ class ImageGroupWidget(QWidget):
         
         # Add images button
         add_btn = QPushButton("Add Images")
+        self.add_images_btn = add_btn
         add_btn.setStyleSheet("""
             QPushButton {
                 background-color: #2196F3;
@@ -201,8 +241,10 @@ class ImageGroupWidget(QWidget):
         drop_frame.setAcceptDrops(True)
         drop_frame.dragEnterEvent = self.drag_enter_event
         drop_frame.dropEvent = self.drop_event
+        self.drop_frame = drop_frame
         
         parent_layout.addWidget(drop_frame)
+        self._refresh_image_add_enabled()
         
     def _text_group_frame(self) -> QFrame:
         text_group = QFrame()
@@ -216,86 +258,167 @@ class ImageGroupWidget(QWidget):
         """)
         return text_group
 
-    def create_text_content_column(self, parent_layout):
-        """Text entry: header, Text 1/2 toggle, and text editor."""
-        text_group = self._text_group_frame()
-        text_layout = QVBoxLayout(text_group)
+    def _current_caption_text(self, image_path: str | None = None) -> str:
+        path = image_path or self._current_image_path()
+        if (
+            path
+            and path == self._current_image_path()
+            and hasattr(self, "text_edit")
+            and not self._loading_overlay
+        ):
+            return self.text_edit.toPlainText()
+        overlay = self.get_image_overlay(image_path)
+        texts, _ = _normalize_texts_boxes(overlay)
+        if is_dual_caption(overlay, texts):
+            return " ".join(t.strip() for t in texts if t.strip())
+        return texts[0] or ""
 
-        text_header_layout = QHBoxLayout()
-        text_label = QLabel("Enter Text Here (per image)")
-        text_label.setStyleSheet("""
-            QLabel {
-                color: #333;
-                font-weight: bold;
-                font-size: 16px;
-            }
-        """)
-        text_header_layout.addWidget(text_label)
-        text_header_layout.addStretch()
+    def _stash_active_caption(self) -> None:
+        if not hasattr(self, "text_edit"):
+            return
+        while len(self.texts) < 2:
+            self.texts.append("")
+        self.texts[self.active_text_index] = self.text_edit.toPlainText()
+        if self.active_text_index == 0:
+            self.text = self.texts[0]
 
-        paste_btn = QPushButton("Paste")
-        paste_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #4CAF50;
-                color: white;
-                border: none;
-                padding: 5px 12px;
-                border-radius: 4px;
-                font-size: 11px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #45a049;
-            }
-        """)
-        paste_btn.clicked.connect(self.paste_text)
-        text_header_layout.addWidget(paste_btn)
-        text_layout.addLayout(text_header_layout)
+    def _load_caption_editor(self) -> None:
+        if not hasattr(self, "text_edit"):
+            return
+        idx = max(0, min(1, self.active_text_index))
+        text = self.texts[idx] if idx < len(self.texts) else ""
+        self.text_edit.blockSignals(True)
+        try:
+            self.text_edit.setPlainText(text)
+        finally:
+            self.text_edit.blockSignals(False)
 
-        text_hint = QLabel("Text saves when you switch images or text boxes. Use Text 1 / Text 2 for two overlays.")
-        text_hint.setStyleSheet("color: #666; font-size: 11px;")
-        text_hint.setWordWrap(True)
-        text_layout.addWidget(text_hint)
+    def _update_caption_mode_ui(self) -> None:
+        if not hasattr(self, "caption_box2_btn"):
+            return
+        self.caption_box2_btn.setEnabled(self.dual_caption)
+        self.caption_box2_btn.setVisible(self.dual_caption)
+        self.split_caption_btn.setVisible(not self.dual_caption)
+        self.merge_caption_btn.setVisible(self.dual_caption)
+        labels = ("Box 1 (blue)", "Box 2 (orange)")
+        idx = max(0, min(1, self.active_text_index))
+        self.caption_box_label.setText(f"Editing: {labels[idx]}")
+        self.caption_box1_btn.setChecked(idx == 0)
+        self.caption_box2_btn.setChecked(idx == 1)
 
-        text_box_layout = QHBoxLayout()
-        self.btn_text_box_1 = QPushButton("Text 1")
-        self.btn_text_box_2 = QPushButton("Text 2")
-        for i, btn in enumerate((self.btn_text_box_1, self.btn_text_box_2)):
+    def _on_caption_box_button(self, button: QPushButton) -> None:
+        index = self.caption_box_group.id(button)
+        self.set_active_text_box(index)
+
+    def split_caption(self) -> None:
+        self._stash_active_caption()
+        source = (self.texts[0] or "").strip()
+        if not source:
+            source = self.text_edit.toPlainText().strip()
+        if not source:
+            QMessageBox.information(self, "Split caption", "Add some caption text first.")
+            return
+        part1, part2 = split_caption_text(source)
+        if not part2:
+            QMessageBox.information(
+                self,
+                "Split caption",
+                "Not enough text to split. Add a longer caption or insert a line break where you want to split.",
+            )
+            return
+        self.dual_caption = True
+        self.texts = [part1, part2]
+        self.text_boxes = [dict(b) for b in _default_text_boxes()]
+        self.text_box = self.text_boxes[0]
+        self.active_text_index = 0
+        self._load_caption_editor()
+        self._update_caption_mode_ui()
+        self._save_current_image_overlay()
+        self.data_changed.emit()
+        editor = self._find_video_editor_tab()
+        if editor:
+            editor.update_preview()
+
+    def merge_caption(self) -> None:
+        self._stash_active_caption()
+        combined = " ".join(t.strip() for t in self.texts if t and str(t).strip())
+        self.dual_caption = False
+        self.texts = [combined, ""]
+        self.text = combined
+        defaults = _default_text_boxes()
+        self.text_boxes[1] = dict(defaults[1])
+        self.active_text_index = 0
+        self._load_caption_editor()
+        self._update_caption_mode_ui()
+        self._save_current_image_overlay()
+        self.data_changed.emit()
+        editor = self._find_video_editor_tab()
+        if editor:
+            editor.update_preview()
+
+    def create_caption_column(self, parent_layout):
+        """Editable caption for the selected image."""
+        caption_group = self._text_group_frame()
+        caption_layout = QVBoxLayout(caption_group)
+
+        title = QLabel("Caption")
+        title.setStyleSheet("color: #333; font-weight: bold; font-size: 14px;")
+        caption_layout.addWidget(title)
+
+        hint = QLabel("Edit text from voice, or type your own. Split into two boxes to position each part.")
+        hint.setStyleSheet("color: #666; font-size: 10px;")
+        hint.setWordWrap(True)
+        caption_layout.addWidget(hint)
+
+        box_row = QHBoxLayout()
+        self.caption_box_group = QButtonGroup(self)
+        self.caption_box1_btn = QPushButton("Box 1")
+        self.caption_box2_btn = QPushButton("Box 2")
+        for idx, btn in enumerate((self.caption_box1_btn, self.caption_box2_btn)):
             btn.setCheckable(True)
             btn.setStyleSheet("""
-                QPushButton { padding: 4px 12px; border-radius: 4px; font-size: 11px; }
-                QPushButton:checked { background-color: #2196F3; color: white; font-weight: bold; }
+                QPushButton { padding: 4px 10px; border: 1px solid #ccc; border-radius: 4px; }
+                QPushButton:checked { background: #2196F3; color: white; border-color: #1976D2; }
             """)
-            btn.clicked.connect(lambda checked, idx=i: self.set_active_text_box(idx))
-            text_box_layout.addWidget(btn)
-        self.btn_text_box_1.setChecked(True)
-        text_box_layout.addStretch()
-        text_layout.addLayout(text_box_layout)
+            self.caption_box_group.addButton(btn, idx)
+            box_row.addWidget(btn)
+        self.caption_box_group.buttonClicked.connect(self._on_caption_box_button)
+        self.caption_box1_btn.setChecked(True)
+        box_row.addStretch()
+        self.split_caption_btn = QPushButton("Split into 2")
+        self.split_caption_btn.setToolTip("Divide this caption into two independently positioned text boxes")
+        self.split_caption_btn.clicked.connect(self.split_caption)
+        box_row.addWidget(self.split_caption_btn)
+        self.merge_caption_btn = QPushButton("Merge to 1")
+        self.merge_caption_btn.setToolTip("Combine both captions back into a single text box")
+        self.merge_caption_btn.clicked.connect(self.merge_caption)
+        self.merge_caption_btn.setVisible(False)
+        box_row.addWidget(self.merge_caption_btn)
+        caption_layout.addLayout(box_row)
+
+        self.caption_box_label = QLabel("Editing: Box 1 (blue)")
+        self.caption_box_label.setStyleSheet("color: #666; font-size: 10px;")
+        caption_layout.addWidget(self.caption_box_label)
 
         self.text_edit = QTextEdit()
-        self.text_edit.setPlaceholderText("Enter text to overlay on images...")
+        self.text_edit.setPlaceholderText("Record voice or type caption here...")
         self.text_edit.setStyleSheet("""
             QTextEdit {
                 border: 1px solid #ccc;
                 border-radius: 4px;
-                padding: 5px;
-                font-size: 18px;
-                line-height: 1.2;
-            }
-            QTextEdit::placeholder {
-                font-size: 18px;
-                color: #999;
+                padding: 8px;
+                font-size: 16px;
+                line-height: 1.3;
             }
         """)
         document = self.text_edit.document()
         document.setDocumentMargin(0)
         self.text_edit.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        self.text_edit.setMinimumHeight(80)
-        self.text_edit.setMaximumHeight(220)
+        self.text_edit.setMinimumHeight(120)
         self.text_edit.textChanged.connect(self.on_text_changed)
-        text_layout.addWidget(self.text_edit, 1)
+        caption_layout.addWidget(self.text_edit, 1)
 
-        parent_layout.addWidget(text_group, 1)
+        parent_layout.addWidget(caption_group, 1)
 
     def create_text_style_column(self, parent_layout):
         """Font, spacing, alignment, and color controls."""
@@ -310,7 +433,7 @@ class ImageGroupWidget(QWidget):
         font_label = QLabel("Font:")
         font_label.setStyleSheet("color: #666; font-size: 11px;")
         font_row.addWidget(font_label)
-
+        
         self.font_combo = QComboBox()
         self.font_combo.addItems([
             # Popular System Fonts
@@ -356,7 +479,7 @@ class ImageGroupWidget(QWidget):
         self.font_combo.currentTextChanged.connect(self.on_font_changed)
         font_row.addWidget(self.font_combo, 1)
         text_layout.addLayout(font_row)
-
+        
         size_row = QHBoxLayout()
         size_label = QLabel("Size:")
         size_label.setStyleSheet("color: #666; font-size: 11px;")
@@ -469,7 +592,7 @@ class ImageGroupWidget(QWidget):
         spacing_layout.addWidget(self.line_spacing_label, 0)
         spacing_layout.addStretch()
         text_layout.addLayout(spacing_layout)
-
+        
         align_row = QHBoxLayout()
         align_label = QLabel("Align:")
         align_label.setStyleSheet("color: #666; font-size: 11px;")
@@ -498,8 +621,7 @@ class ImageGroupWidget(QWidget):
         color_row.addStretch()
         text_layout.addLayout(color_row)
 
-        text_layout.addStretch()
-        parent_layout.addWidget(style_group)
+        parent_layout.addWidget(style_group, 0)
         
     def create_images_list(self, parent_layout):
         """Create the images list area"""
@@ -516,24 +638,27 @@ class ImageGroupWidget(QWidget):
         images_layout = QVBoxLayout(images_group)
         
         # Images label
-        images_label = QLabel(f"Images ({len(self.images)})")
-        images_label.setStyleSheet("""
+        self.images_count_label = QLabel()
+        self.images_count_label.setStyleSheet("""
             QLabel {
                 color: #333;
                 font-weight: bold;
                 font-size: 12px;
             }
         """)
-        images_label.setToolTip("Drag and drop images to rearrange their order")
-        self.images_count_label = images_label
-        images_layout.addWidget(images_label)
+        self.images_count_label.setToolTip("Current image in this group")
+        self._update_images_header_label()
+        images_layout.addWidget(self.images_count_label)
         
         # Create horizontal layout for images list and reorder buttons
         images_controls_layout = QHBoxLayout()
         
         # Images list
         self.images_list = QListWidget()
-        self.images_list.setMaximumHeight(340)
+        self.images_list.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        self.images_list.setMinimumHeight(120)
         self.images_list.setStyleSheet("""
             QListWidget {
                 border: 1px solid #ccc;
@@ -568,12 +693,12 @@ class ImageGroupWidget(QWidget):
         # Connect selection change signal
         self.images_list.currentRowChanged.connect(self.on_image_selected)
         self.images_list.verticalScrollBar().valueChanged.connect(self._on_images_list_scrolled)
-
+        
         self.images_list.setToolTip(
             "Scroll or click to preview an image; use arrow buttons to reorder"
         )
         
-        images_controls_layout.addWidget(self.images_list)
+        images_controls_layout.addWidget(self.images_list, 1)
         
         # Create vertical layout for reorder buttons
         reorder_buttons_layout = QVBoxLayout()
@@ -641,7 +766,7 @@ class ImageGroupWidget(QWidget):
         reorder_buttons_layout.addStretch()
         
         images_controls_layout.addLayout(reorder_buttons_layout)
-        images_layout.addLayout(images_controls_layout)
+        images_layout.addLayout(images_controls_layout, 1)
         
         # Remove image button
         remove_btn = QPushButton("Remove Selected Image")
@@ -662,15 +787,484 @@ class ImageGroupWidget(QWidget):
         remove_btn.clicked.connect(self.remove_selected_image)
         images_layout.addWidget(remove_btn)
         
-        parent_layout.addWidget(images_group)
+        self.voice_panel = ImageVoicePanel(self._get_wav_folder, self)
+        self.voice_panel.controller.status_changed.connect(self._on_voice_status_changed)
+        self.voice_panel.recording_started.connect(self._on_voice_recording_started)
+        self.voice_panel.recording_finished.connect(self._on_voice_recording_finished)
+        self.voice_panel.audio_replaced.connect(self._on_voice_audio_replaced)
+        self.voice_panel.recording_cleared.connect(self._on_voice_recording_cleared)
+        self.voice_panel.transcribe_requested.connect(
+            lambda: self.transcribe_current_slide(auto=False)
+        )
+        self.voice_panel.preview_with_voice_requested.connect(self._request_voice_preview)
+        self.voice_panel.preview_stop_requested.connect(self._request_voice_preview_stop)
+        images_layout.addWidget(self.voice_panel)
+        
+        parent_layout.addWidget(images_group, 1)
+        
+    def has_draft_workspace(self) -> bool:
+        return bool(self.bundle_dir and self.draft_json_path)
+
+    def _audio_group_index(self) -> int:
+        return self.group_index if self.shared_bundle else 0
+
+    def _bind_draft_workspace(
+        self,
+        draft_json_path: str,
+        *,
+        shared_bundle: bool = False,
+    ) -> None:
+        from draft_bundle import bundle_root_from_json, ensure_bundle_structure
+
+        self.draft_json_path = os.path.abspath(draft_json_path)
+        self.bundle_dir = ensure_bundle_structure(bundle_root_from_json(self.draft_json_path))
+        self.shared_bundle = shared_bundle
+
+    def set_draft_workspace(
+        self,
+        draft_json_path: str,
+        *,
+        shared_bundle: bool = False,
+    ) -> None:
+        self._bind_draft_workspace(draft_json_path, shared_bundle=shared_bundle)
+        self.update_group_header()
+        self._refresh_image_add_enabled()
+        row = self.images_list.currentRow() if hasattr(self, "images_list") and self.images else -1
+        self._update_voice_panel_for_row(row)
+
+    def _draft_folder_display_name(self) -> str:
+        if self.bundle_dir:
+            return os.path.basename(self.bundle_dir.rstrip(os.sep))
+        return "No draft"
+
+    def set_editing_enabled(self, enabled: bool) -> None:
+        """Enable or disable all editing controls (startup placeholder vs active draft)."""
+        self.editing_enabled = enabled
+        if enabled and self.has_draft_workspace():
+            self.is_placeholder = False
+        elif not enabled and not self.has_draft_workspace():
+            self.is_placeholder = True
+
+        self.setEnabled(enabled)
+        if self.add_images_btn is not None:
+            self.add_images_btn.setEnabled(enabled and self.has_draft_workspace())
+        if self.drop_frame is not None:
+            drop_on = enabled and self.has_draft_workspace()
+            self.drop_frame.setEnabled(drop_on)
+            self.drop_frame.setAcceptDrops(drop_on)
+
+        self.update_group_header()
+
+    def _refresh_image_add_enabled(self) -> None:
+        drop_on = self.editing_enabled and self.has_draft_workspace()
+        if self.add_images_btn is not None:
+            self.add_images_btn.setEnabled(drop_on)
+        if self.drop_frame is not None:
+            self.drop_frame.setEnabled(drop_on)
+            self.drop_frame.setAcceptDrops(drop_on)
+
+    def _get_wav_folder(self) -> str:
+        from draft_bundle import bundle_audio_dir
+        from voice_session import group_voice_dir
+
+        if not self.bundle_dir:
+            if self._placeholder_audio_dir:
+                return self._placeholder_audio_dir
+            raise RuntimeError("No draft folder assigned for this group")
+        return group_voice_dir(bundle_audio_dir(self.bundle_dir), self._audio_group_index())
+
+    def _update_voice_panel_for_row(self, row: int) -> None:
+        if not hasattr(self, "voice_panel"):
+            return
+        if 0 <= row < len(self.images):
+            self.voice_panel.set_slide(self._audio_group_index(), row)
+            self._update_voice_workflow_state()
+        else:
+            self.voice_panel.clear_slide()
+
+    def _apply_transcription_for_slide(self, img_idx: int, result: TranscriptionResult) -> None:
+        path = self._image_path_at(img_idx)
+        if not path:
+            return
+        overlay = dict(self.get_image_overlay(path))
+        texts, boxes = _normalize_texts_boxes(overlay)
+        texts[0] = result.text
+        if not is_dual_caption(overlay, texts):
+            texts[1] = ""
+        overlay["texts"] = texts
+        overlay["text"] = result.text
+        overlay["text_boxes"] = boxes
+        overlay["dual_caption"] = is_dual_caption(overlay, texts)
+        overlay["voice_transcript"] = result.text
+        overlay["word_timings"] = [
+            {"text": w.text, "start": w.start, "duration": w.duration} for w in result.words
+        ]
+        overlay["voice_duration"] = result.duration
+        self.image_overlays[path] = overlay
+        if path == self._current_image_path():
+            self.texts = list(texts)
+            self.text = result.text
+            if self.active_text_index == 0:
+                self._load_caption_editor()
+        self._refresh_image_list_item(path)
+        self.data_changed.emit()
+        editor = self._find_video_editor_tab()
+        if editor:
+            editor.update_preview()
+
+    def _slide_has_caption(self, img_idx: int) -> bool:
+        path = self._image_path_at(img_idx)
+        if not path:
+            return False
+        texts, _ = _normalize_texts_boxes(self.get_image_overlay(path))
+        return any((t or "").strip() for t in texts)
+
+    def _update_voice_workflow_state(self) -> None:
+        if not hasattr(self, "voice_panel"):
+            return
+        ctrl = self.voice_panel.controller
+        row = ctrl.img_idx if ctrl.slide_is_set() else self.selected_image_index
+        if row is None or row < 0:
+            self.voice_panel.set_caption_ready(False)
+            return
+        has_caption = self._slide_has_caption(row)
+        self.voice_panel.set_caption_ready(has_caption)
+        self.voice_panel.set_keep_caption_on_replace(has_caption)
+
+    def _enhance_slide_audio(self, img_idx: int) -> None:
+        audio_path = resolve_slide_audio(self._get_wav_folder(), self._audio_group_index(), img_idx)
+        if not audio_path:
+            return
+        try:
+            from audio_enhance import enhance_voice_wav
+            from voice_audio_settings import load_voice_enhancement
+
+            enhance_voice_wav(audio_path, load_voice_enhancement())
+        except Exception:
+            pass
+
+    def _update_slide_voice_duration(self, img_idx: int) -> None:
+        from speech_to_text import audio_duration
+
+        path = self._image_path_at(img_idx)
+        audio_path = resolve_slide_audio(self._get_wav_folder(), self._audio_group_index(), img_idx)
+        if not path or not audio_path:
+            return
+        overlay = dict(self.get_image_overlay(path))
+        overlay["voice_duration"] = float(audio_duration(audio_path) or 0.0)
+        self.image_overlays[path] = overlay
+        if path == self._current_image_path():
+            self.data_changed.emit()
+        editor = self._find_video_editor_tab()
+        if editor:
+            editor.update_preview()
+
+    def _on_voice_audio_replaced(self) -> None:
+        """New audio file — keep caption text; refresh duration and enhancement only."""
+        ctrl = self.voice_panel.controller
+        if not ctrl.slide_is_set():
+            return
+        img_idx = ctrl.img_idx
+        self._bump_transcription_generation(img_idx)
+        if hasattr(self, "voice_panel"):
+            self.voice_panel.set_transcribing(False)
+        self._enhance_slide_audio(img_idx)
+        self._update_slide_voice_duration(img_idx)
+        self._update_voice_workflow_state()
+        editor = self._find_video_editor_tab()
+        if editor:
+            if hasattr(editor, "slide_preview"):
+                editor.slide_preview.stop_voice_preview()
+            editor.update_preview()
+            if editor.status_bar:
+                editor.status_bar.showMessage(
+                    "Audio replaced — caption text unchanged. "
+                    "Use “Create text from voice” only if you want new captions."
+                )
+
+    def transcribe_current_slide(self, auto: bool = False) -> None:
+        if hasattr(self, "voice_panel") and self.voice_panel.is_busy() and not auto:
+            QMessageBox.information(
+                self,
+                "Transcribe",
+                "Wait until recording, playback, or transcription has finished.",
+            )
+            return
+        row = self.images_list.currentRow()
+        if row < 0:
+            row = self.selected_image_index
+        if row < 0:
+            return
+        self._transcribe_slide(row, auto=auto)
+
+    def _bump_transcription_generation(self, img_idx: int) -> int:
+        generation = self._transcription_generation.get(img_idx, 0) + 1
+        self._transcription_generation[img_idx] = generation
+        return generation
+
+    def _transcription_is_current(self, img_idx: int, generation: int) -> bool:
+        return self._transcription_generation.get(img_idx, 0) == generation
+
+    def release_slide_audio_locks(self, img_idx: int, *, wait_timeout: float = 12.0) -> None:
+        """Stop preview/transcription work so WAV files can be replaced."""
+        self._bump_transcription_generation(img_idx)
+        editor = self._find_video_editor_tab()
+        if editor and hasattr(editor, "slide_preview"):
+            editor.slide_preview.stop_voice_preview()
+        thread = self._transcription_threads.get(img_idx)
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=wait_timeout)
+
+    def release_all_slide_audio_locks(self, *, wait_timeout: float = 12.0) -> None:
+        for img_idx in list(self._transcription_threads.keys()):
+            self.release_slide_audio_locks(img_idx, wait_timeout=wait_timeout)
+        for img_idx in range(len(self.images)):
+            self._bump_transcription_generation(img_idx)
+
+    def release_group_state(self) -> None:
+        """Flush captions and stop voice work when leaving this group."""
+        self.flush_editor_state()
+        if hasattr(self, "voice_panel"):
+            controller = self.voice_panel.controller
+            if controller.is_recording():
+                controller.stop_recording()
+            if controller.is_testing_mic():
+                controller.stop_test_mic()
+            controller.stop_playback()
+            controller.release_playback()
+        self.release_all_slide_audio_locks()
+
+    def _transcribe_slide(self, img_idx: int, auto: bool = False) -> None:
+        audio_path = resolve_slide_audio(self._get_wav_folder(), self._audio_group_index(), img_idx)
+        if not audio_path:
+            if not auto:
+                QMessageBox.information(self, "Transcribe", "Record or import voice for this image first.")
+            if hasattr(self, "voice_panel"):
+                self.voice_panel.set_transcribing(False)
+            return
+
+        generation = self._bump_transcription_generation(img_idx)
+        prev = self._transcription_threads.get(img_idx)
+        if prev is not None and prev.is_alive():
+            if not auto:
+                QMessageBox.information(
+                    self,
+                    "Transcribe",
+                    "Speech-to-text is already running for this image. Please wait.",
+                )
+                return
+            prev.join(timeout=8.0)
+
+        if hasattr(self, "voice_panel"):
+            self.voice_panel.set_transcribing(True)
+        editor = self._find_video_editor_tab()
+        if editor and editor.status_bar:
+            editor.status_bar.showMessage("Creating caption text from recording…")
+
+        def work():
+            try:
+                if not self._transcription_is_current(img_idx, generation):
+                    return
+                result = transcribe_audio(audio_path)
+                if not self._transcription_is_current(img_idx, generation):
+                    return
+                self._transcription_ready.emit(img_idx, result)
+            except Exception as exc:
+                if self._transcription_is_current(img_idx, generation):
+                    self._transcription_failed.emit(str(exc), auto)
+            finally:
+                if not self._transcription_is_current(img_idx, generation):
+                    return
+                try:
+                    from audio_enhance import enhance_voice_wav
+                    from voice_audio_settings import load_voice_enhancement
+
+                    enhance_voice_wav(audio_path, load_voice_enhancement())
+                except Exception:
+                    pass
+
+        thread = threading.Thread(target=work, daemon=True)
+        self._transcription_threads[img_idx] = thread
+        thread.start()
+
+    @pyqtSlot(int, object)
+    def _finish_transcription(self, img_idx: int, result) -> None:
+        if hasattr(self, "voice_panel"):
+            self.voice_panel.set_transcribing(False)
+        if isinstance(result, TranscriptionResult):
+            self._apply_transcription_for_slide(img_idx, result)
+        self._update_voice_workflow_state()
+        editor = self._find_video_editor_tab()
+        if editor and editor.status_bar:
+            editor.status_bar.showMessage("Caption text created — you can preview with voice.")
+
+    @pyqtSlot(str, bool)
+    def _fail_transcription(self, message: str, auto: bool = False) -> None:
+        if hasattr(self, "voice_panel"):
+            self.voice_panel.set_transcribing(False)
+        self._update_voice_workflow_state()
+        if auto:
+            print(f"VOICE_DEBUG: Auto-transcribe after recording failed: {message}")
+            editor = self._find_video_editor_tab()
+            if editor and editor.status_bar:
+                editor.status_bar.showMessage(
+                    "Recording saved. Click “Create text from voice” to try again."
+                )
+            return
+        QMessageBox.warning(self, "Transcribe failed", message)
+
+    def _on_voice_recording_started(self) -> None:
+        """New take — clear caption only when this slide has no caption yet."""
+        ctrl = self.voice_panel.controller
+        if not ctrl.slide_is_set():
+            return
+        img_idx = ctrl.img_idx
+        self._bump_transcription_generation(img_idx)
+        if hasattr(self, "voice_panel"):
+            self.voice_panel.set_transcribing(False)
+        keep_caption = (
+            hasattr(self, "voice_panel")
+            and self.voice_panel.record_replace_mode == "keep_text"
+        )
+        if keep_caption:
+            editor = self._find_video_editor_tab()
+            if editor and hasattr(editor, "slide_preview"):
+                editor.slide_preview.stop_voice_preview()
+            return
+        if hasattr(self, "voice_panel"):
+            self.voice_panel.set_caption_ready(False)
+        path = self._image_path_at(img_idx)
+        if not path:
+            return
+        overlay = dict(self.get_image_overlay(path))
+        texts, boxes = _normalize_texts_boxes(overlay)
+        texts[0] = ""
+        texts[1] = ""
+        overlay["texts"] = texts
+        overlay["text"] = ""
+        overlay["text_boxes"] = boxes
+        overlay["dual_caption"] = False
+        overlay.pop("voice_transcript", None)
+        overlay.pop("word_timings", None)
+        overlay.pop("voice_duration", None)
+        self.image_overlays[path] = overlay
+        if path == self._current_image_path():
+            self.text = ""
+            self.texts = ["", ""]
+            self.dual_caption = False
+            self._load_caption_editor()
+            self._update_caption_mode_ui()
+        self._refresh_image_list_item(path)
+        editor = self._find_video_editor_tab()
+        if editor:
+            if hasattr(editor, "slide_preview"):
+                editor.slide_preview.stop_voice_preview()
+            editor.update_preview()
+
+    def _run_auto_transcribe(self, img_idx: int) -> None:
+        ctrl = self.voice_panel.controller
+        if not ctrl.slide_is_set() or ctrl.img_idx != img_idx:
+            if hasattr(self, "voice_panel"):
+                self.voice_panel.set_transcribing(False)
+            return
+        self._transcribe_slide(img_idx, auto=True)
+
+    def _on_voice_recording_finished(self) -> None:
+        ctrl = self.voice_panel.controller
+        if not ctrl.slide_is_set():
+            return
+        img_idx = ctrl.img_idx
+        keep_text = (
+            hasattr(self, "voice_panel")
+            and self.voice_panel.record_replace_mode == "keep_text"
+        )
+        if keep_text:
+            QTimer.singleShot(500, lambda: self._on_voice_audio_replaced())
+            return
+        if hasattr(self, "voice_panel"):
+            self.voice_panel.set_transcribing(True)
+        QTimer.singleShot(500, lambda idx=img_idx: self._run_auto_transcribe(idx))
+
+    def _on_voice_recording_cleared(self) -> None:
+        path = self._current_image_path()
+        if not path:
+            return
+        overlay = dict(self.get_image_overlay(path))
+        texts, boxes = _normalize_texts_boxes(overlay)
+        texts[0] = ""
+        texts[1] = ""
+        overlay["texts"] = texts
+        overlay["text"] = ""
+        overlay["text_boxes"] = boxes
+        overlay["dual_caption"] = False
+        overlay.pop("voice_transcript", None)
+        overlay.pop("word_timings", None)
+        overlay.pop("voice_duration", None)
+        self.image_overlays[path] = overlay
+        self.text = ""
+        self.texts = ["", ""]
+        self.dual_caption = False
+        self._load_caption_editor()
+        self._update_caption_mode_ui()
+        self._refresh_image_list_item(path)
+        self.data_changed.emit()
+        self._update_voice_workflow_state()
+        editor = self._find_video_editor_tab()
+        if editor:
+            if hasattr(editor, "slide_preview"):
+                editor.slide_preview.stop_voice_preview()
+            editor.update_preview()
+
+    def _find_video_editor_tab(self):
+        for widget in _walk_ancestor_widgets(self):
+            if hasattr(widget, "preview_active_slide_with_voice"):
+                return widget
+        return None
+
+    def _current_video_format_name(self) -> str:
+        editor = self._find_video_editor_tab()
+        if editor and hasattr(editor, "get_video_format_name"):
+            return editor.get_video_format_name()
+        return "TikTok Portrait (9:16)"
+
+    def _request_voice_preview_stop(self) -> None:
+        editor = self._find_video_editor_tab()
+        if editor and hasattr(editor, "slide_preview"):
+            editor.slide_preview.stop_voice_preview()
+
+    def _request_voice_preview(self) -> None:
+        if hasattr(self, "voice_panel") and self.voice_panel.is_busy():
+            return
+        row = self.voice_panel.controller.img_idx
+        if row is None or row < 0:
+            row = self.selected_image_index
+        if row < 0 or not self._slide_has_caption(row):
+            QMessageBox.information(
+                self,
+                "Preview",
+                "Record voice, wait for caption text, then preview.",
+            )
+            return
+        editor = self._find_video_editor_tab()
+        if editor:
+            editor.preview_active_slide_with_voice()
         
     def drag_enter_event(self, event):
         """Handle drag enter event"""
+        if not self.has_draft_workspace():
+            return
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
             
     def drop_event(self, event):
         """Handle drop event"""
+        if not self.has_draft_workspace():
+            QMessageBox.information(
+                self,
+                "Draft folder required",
+                "Choose a draft folder for this group before adding images.",
+            )
+            return
         urls = event.mimeData().urls()
         for url in urls:
             if url.isLocalFile():
@@ -688,6 +1282,13 @@ class ImageGroupWidget(QWidget):
         
     def add_images(self):
         """Open file dialog to add images"""
+        if not self.has_draft_workspace():
+            QMessageBox.information(
+                self,
+                "Draft folder required",
+                "Choose a draft folder for this group before adding images.",
+            )
+            return
         file_dialog = QFileDialog()
         file_dialog.setFileMode(QFileDialog.FileMode.ExistingFiles)
         file_dialog.setNameFilter("Images (*.jpg *.jpeg *.png *.bmp *.gif *.tiff *.webp)")
@@ -699,6 +1300,20 @@ class ImageGroupWidget(QWidget):
                 
     def add_image_file(self, file_path):
         """Add a single image file"""
+        if not self.has_draft_workspace():
+            QMessageBox.information(
+                self,
+                "Draft folder required",
+                "Choose a draft folder for this group before adding images.",
+            )
+            return
+        from draft_bundle import import_image_file_to_bundle
+
+        try:
+            file_path = import_image_file_to_bundle(file_path, self.bundle_dir)
+        except OSError as exc:
+            QMessageBox.warning(self, "Add image", f"Could not copy image into draft folder:\n{exc}")
+            return
         if file_path not in self.images:
             self.images.append(file_path)
             self.image_overlays[file_path] = self._make_default_overlay()
@@ -731,13 +1346,14 @@ class ImageGroupWidget(QWidget):
             return
         overlay = dict(self.image_overlays.get(image_path, self._make_default_overlay()))
         texts, boxes = _normalize_texts_boxes(overlay)
-        texts[self.active_text_index] = self.text_edit.toPlainText()
+        if image_path == self._current_image_path() and hasattr(self, "text_edit"):
+            self._stash_active_caption()
+            texts = list(self.texts)
         overlay["texts"] = texts
         overlay["text_boxes"] = [dict(b) for b in self.text_boxes]
         overlay["text"] = texts[0]
         overlay["text_box"] = dict(boxes[0])
-        overlay["text2"] = texts[1]
-        overlay["text_box2"] = dict(boxes[1])
+        overlay["dual_caption"] = self.dual_caption
         self.image_overlays[image_path] = overlay
 
     def _stash_active_text(self) -> None:
@@ -756,13 +1372,20 @@ class ImageGroupWidget(QWidget):
         self._stash_active_text_for(image_path)
         overlay = dict(self.image_overlays.get(image_path, self._make_default_overlay()))
         texts, boxes = _normalize_texts_boxes(overlay)
+        if image_path == self._current_image_path():
+            save_texts = list(self.texts)
+            save_boxes = [dict(b) for b in self.text_boxes]
+            save_dual = self.dual_caption
+        else:
+            save_texts = texts
+            save_boxes = boxes
+            save_dual = is_dual_caption(overlay, texts)
         overlay.update({
-            "texts": texts,
-            "text_boxes": [dict(b) for b in self.text_boxes],
-            "text": texts[0],
-            "text_box": dict(boxes[0]),
-            "text2": texts[1],
-            "text_box2": dict(boxes[1]),
+            "texts": save_texts,
+            "text_boxes": save_boxes,
+            "text": save_texts[0] if save_texts else "",
+            "text_box": dict(save_boxes[0]),
+            "dual_caption": save_dual,
             "font": self.font,
             "font_size": self.font_size,
             "line_spacing": self.line_spacing,
@@ -777,14 +1400,13 @@ class ImageGroupWidget(QWidget):
         self._refresh_image_list_item(image_path)
 
     def _make_default_overlay(self) -> dict:
-        boxes = _default_text_boxes()
+        boxes = _default_text_boxes_for_format(self._current_video_format_name())
         return {
             "texts": ["", ""],
             "text_boxes": [dict(b) for b in boxes],
             "text": "",
-            "text2": "",
             "text_box": dict(boxes[0]),
-            "text_box2": dict(boxes[1]),
+            "dual_caption": False,
             "font": self.font,
             "font_size": self.font_size,
             "line_spacing": self.line_spacing,
@@ -807,43 +1429,37 @@ class ImageGroupWidget(QWidget):
         self._save_image_overlay_for(path)
 
     def set_active_text_box(self, index: int) -> None:
-        index = max(0, min(NUM_TEXT_BOXES - 1, index))
-        if index == self.active_text_index:
+        if not self.dual_caption and index > 0:
+            index = 0
+        if index == self.active_text_index and hasattr(self, "text_edit"):
+            self._update_caption_mode_ui()
             return
-        path = self._image_path_at(self.selected_image_index)
-        if path:
-            self._stash_active_text_for(path)
-        self.active_text_index = index
-        overlay = self.get_image_overlay()
-        texts, _ = _normalize_texts_boxes(overlay)
-        self.text_edit.blockSignals(True)
-        try:
-            self.text_edit.setPlainText(texts[index])
-            self.text = texts[0]
-        finally:
-            self.text_edit.blockSignals(False)
-        self.btn_text_box_1.setChecked(index == 0)
-        self.btn_text_box_2.setChecked(index == 1)
-        self.adjust_text_area_height()
-        self.data_changed.emit()
-        if hasattr(self.parent, 'update_preview'):
-            self.parent.update_preview()
+        self._stash_active_caption()
+        self.active_text_index = max(0, min(1, index))
+        self._load_caption_editor()
+        self._update_caption_mode_ui()
+        editor = self._find_video_editor_tab()
+        if editor and hasattr(editor, "slide_preview"):
+            editor.slide_preview.set_active_text_index(self.active_text_index)
 
     def _apply_image_overlay(self, image_path: str) -> None:
         overlay = self.get_image_overlay(image_path)
         texts, boxes = _normalize_texts_boxes(overlay)
         overlay["texts"] = texts
         overlay["text_boxes"] = boxes
+        overlay["dual_caption"] = is_dual_caption(overlay, texts)
         self.image_overlays[image_path] = dict(overlay)
         self._loading_overlay = True
         try:
-            self.text_edit.blockSignals(True)
-            self.texts = texts
+            self.texts = list(texts)
+            self.dual_caption = overlay["dual_caption"]
             self.text_boxes = [dict(b) for b in boxes]
             self.text_box = self.text_boxes[0]
             self.text = texts[0]
-            active = max(0, min(NUM_TEXT_BOXES - 1, self.active_text_index))
-            self.text_edit.setPlainText(texts[active])
+            if self.active_text_index > 0 and not self.dual_caption:
+                self.active_text_index = 0
+            self._load_caption_editor()
+            self._update_caption_mode_ui()
             self.font = overlay.get("font", self.font)
             self.font_combo.setCurrentText(self.font)
             self.font_size = overlay.get("font_size", self.font_size)
@@ -866,11 +1482,7 @@ class ImageGroupWidget(QWidget):
                 self.align_combo.blockSignals(False)
             self._update_color_swatch()
             self.image_crop = dict(overlay.get("image_crop", self._default_crop))
-            self.btn_text_box_1.setChecked(active == 0)
-            self.btn_text_box_2.setChecked(active == 1)
-            self.adjust_text_area_height()
         finally:
-            self.text_edit.blockSignals(False)
             self._loading_overlay = False
 
     def get_image_crop(self, image_path: str | None = None) -> dict:
@@ -907,6 +1519,27 @@ class ImageGroupWidget(QWidget):
             Qt.TransformationMode.SmoothTransformation,
         )
 
+    def _image_list_label(self, image_path: str, img_idx: int) -> tuple[str, str]:
+        filename = os.path.basename(image_path)
+        overlay = self.image_overlays.get(image_path, {})
+        markers = []
+        if any(t.strip() for t in _normalize_texts_boxes(overlay)[0]):
+            markers.append("✓")
+        if slide_has_recording(self._get_wav_folder(), self._audio_group_index(), img_idx):
+            markers.append("🎤")
+        suffix = f"  {' '.join(markers)}" if markers else ""
+        tip = image_path
+        if "✓" in markers:
+            tip += "\n(Text saved for this image)"
+        if "🎤" in markers:
+            tip += "\n(Voice recorded for this image)"
+        return f"{filename}{suffix}", tip
+
+    def _on_voice_status_changed(self, _status: str) -> None:
+        row = self.images_list.currentRow()
+        if 0 <= row < len(self.images):
+            self._refresh_image_list_item(self.images[row])
+
     def _refresh_image_list_item(self, image_path: str) -> None:
         for i, path in enumerate(self.images):
             if path != image_path:
@@ -914,13 +1547,9 @@ class ImageGroupWidget(QWidget):
             item = self.images_list.item(i)
             if not item:
                 return
-            filename = os.path.basename(image_path)
-            if any(t.strip() for t in _normalize_texts_boxes(self.image_overlays.get(image_path, {}))[0]):
-                item.setText(f"{filename}  ✓")
-                item.setToolTip(f"{image_path}\n(Text saved for this image)")
-            else:
-                item.setText(filename)
-                item.setToolTip(image_path)
+            text, tip = self._image_list_label(image_path, i)
+            item.setText(text)
+            item.setToolTip(tip)
             return
 
     def _refresh_image_list_thumbnail(self, image_path: str) -> None:
@@ -934,6 +1563,20 @@ class ImageGroupWidget(QWidget):
             if scaled_pixmap is not None:
                 item.setIcon(QIcon(scaled_pixmap))
             return
+            
+    def _update_images_header_label(self, row: int | None = None) -> None:
+        total = len(self.images)
+        if total == 0:
+            self.images_count_label.setText("Images (0)")
+            return
+        if row is None:
+            row = self.images_list.currentRow() if hasattr(self, "images_list") else -1
+        if row is None or row < 0:
+            row = self.selected_image_index
+        if 0 <= row < total:
+            self.images_count_label.setText(f"Image {row + 1} of {total}")
+        else:
+            self.images_count_label.setText(f"Images ({total})")
 
     def update_images_list(self):
         """Update the images list display"""
@@ -942,23 +1585,17 @@ class ImageGroupWidget(QWidget):
         self.images_list.blockSignals(True)
         try:
             self.images_list.clear()
-            self.images_count_label.setText(f"Images ({len(self.images)})")
 
-            for image_path in self.images:
+            for img_idx, image_path in enumerate(self.images):
                 item = QListWidgetItem()
 
                 scaled_pixmap = self._thumbnail_pixmap(image_path)
                 if scaled_pixmap is not None:
                     item.setIcon(QIcon(scaled_pixmap))
 
-                filename = os.path.basename(image_path)
-                overlay = self.image_overlays.get(image_path, {})
-                if any(t.strip() for t in _normalize_texts_boxes(overlay)[0]):
-                    item.setText(f"{filename}  ✓")
-                    item.setToolTip(f"{image_path}\n(Text saved for this image)")
-                else:
-                    item.setText(filename)
-                    item.setToolTip(image_path)
+                text, tip = self._image_list_label(image_path, img_idx)
+                item.setText(text)
+                item.setToolTip(tip)
 
                 self.images_list.addItem(item)
 
@@ -971,24 +1608,33 @@ class ImageGroupWidget(QWidget):
         finally:
             self.images_list.blockSignals(False)
             self._block_list_signals = False
-
+        
         # Update button states after refreshing the list
         self.update_reorder_button_states()
-            
-    def on_text_changed(self):
-        """Handle text changes"""
+        row = self.images_list.currentRow()
+        self._update_images_header_label(row)
+        self._update_voice_panel_for_row(row)
+        if hasattr(self, "voice_panel"):
+            self.voice_panel.refresh()
+
+    def on_text_changed(self) -> None:
+        """Handle caption edits in the text box."""
         if self._validating_text or self._loading_overlay:
             return
-        path = self._image_path_at(self.selected_image_index)
+        path = self._current_image_path()
         if path:
+            self._stash_active_caption()
             self._stash_active_text_for(path)
             texts, _ = _normalize_texts_boxes(self.image_overlays[path])
+            self.texts = list(texts)
             self.text = texts[0]
             self._refresh_image_list_item(path)
-        self.adjust_text_area_height()
         self.validate_text_settings()
         self.data_changed.emit()
-
+        editor = self._find_video_editor_tab()
+        if editor:
+            editor.update_preview()
+            
     def on_bold_changed(self, checked: bool) -> None:
         if self._loading_overlay:
             return
@@ -1025,33 +1671,6 @@ class ImageGroupWidget(QWidget):
         self.data_changed.emit()
         if hasattr(self.parent, 'update_preview'):
             self.parent.update_preview()
-    
-    def adjust_text_area_height(self):
-        """Adjust text area height based on content"""
-        text = self.text_edit.toPlainText()
-        if not text:
-            # Set minimum height when empty
-            self.text_edit.setMinimumHeight(60)
-            return
-            
-        # Count lines and calculate required height
-        lines = text.split('\n')
-        num_lines = len(lines)
-        
-        # Calculate height based on line count and font size
-        # Base height: padding (10px) + line height (approximately 16px per line)
-        base_height = 10
-        line_height = 16
-        required_height = base_height + (num_lines * line_height)
-        
-        # Set minimum and preferred height
-        min_height = max(60, required_height)
-        self.text_edit.setMinimumHeight(min_height)
-        
-        # If text area is currently smaller than needed, expand it
-        current_height = self.text_edit.height()
-        if current_height < min_height:
-            self.text_edit.setFixedHeight(min_height)
         
     def on_font_changed(self):
         """Handle font changes"""
@@ -1132,7 +1751,7 @@ class ImageGroupWidget(QWidget):
         finally:
             self.images_list.blockSignals(False)
         self.on_image_selected(row)
-
+        
     def on_image_selected(self, row):
         """Handle when an image is selected in the list"""
         if self._block_list_signals:
@@ -1150,15 +1769,21 @@ class ImageGroupWidget(QWidget):
                 )
 
         self.selected_image_index = row
+        self._update_images_header_label(row)
         selected_image_path = self.images[row]
         self._apply_image_overlay(selected_image_path)
         print(f"DEBUG: Image selected: {selected_image_path} (index: {row})")
-        self.image_selected.emit(selected_image_path)
+        editor = self._find_video_editor_tab()
+        if editor and hasattr(editor, "slide_preview"):
+            editor.slide_preview.stop_voice_preview()
+            self.image_selected.emit(selected_image_path)
         self.data_changed.emit()
+        self._update_voice_panel_for_row(row)
+        self._update_voice_workflow_state()
 
         # Update button states
         self.update_reorder_button_states()
-            
+
     def on_images_reordered(self, top_left, bottom_right, roles):
         """Handle when images are reordered via drag and drop"""
         # Update the images list to match the new order in the list widget
@@ -1282,56 +1907,11 @@ class ImageGroupWidget(QWidget):
         return misspelled
     
     def highlight_spelling_errors(self, text):
-        """Highlight spelling errors in the text edit widget"""
+        """Check spelling for the current caption text."""
         if not self.spell_checker or not text.strip():
+            self.spelling_errors = []
             return
-
-        self.text_edit.blockSignals(True)
-        try:
-            self._highlight_spelling_errors_inner(text)
-        finally:
-            self.text_edit.blockSignals(False)
-
-    def _highlight_spelling_errors_inner(self, text):
-        cursor = self.text_edit.textCursor()
-        cursor.select(cursor.SelectionType.Document)
-        cursor.setCharFormat(QTextCharFormat())
-        
-        # Check for spelling errors
         self.spelling_errors = self.check_spelling(text)
-        
-        if not self.spelling_errors:
-            print("DEBUG: No spelling errors found")
-            return
-        
-        print(f"DEBUG: Highlighting {len(self.spelling_errors)} misspelled words")
-        
-        # Highlight misspelled words
-        error_format = QTextCharFormat()
-        error_format.setUnderlineColor(QColor(255, 0, 0))  # Red underline
-        error_format.setUnderlineStyle(error_format.UnderlineStyle.SingleUnderline)
-        
-        # Process each word in the original text
-        words = text.split()
-        current_pos = 0
-        
-        for word in words:
-            # Clean the word for spell checking
-            clean_word = ''.join(c for c in word if c.isalnum())
-            
-            # Check if this clean word is misspelled
-            if clean_word in self.spelling_errors:
-                # Find the position of this word in the text
-                word_start = text.find(word, current_pos)
-                if word_start != -1:
-                    # Create cursor to highlight this specific word
-                    cursor = self.text_edit.textCursor()
-                    cursor.setPosition(word_start)
-                    cursor.setPosition(word_start + len(word), cursor.MoveMode.KeepAnchor)
-                    cursor.mergeCharFormat(error_format)
-            
-            # Update position for next search
-            current_pos = text.find(word, current_pos) + len(word)
     
     def check_text_overflow(self, text, font_size, line_spacing):
         """Check if text will overflow the video frame"""
@@ -1339,32 +1919,16 @@ class ImageGroupWidget(QWidget):
             return False, "No text to check"
         
         try:
-            # Import video format manager to get current format
-            from video_formats import VideoFormatManager
-            format_manager = VideoFormatManager()
-            current_format = format_manager.current_format
-            
-            # Get text area dimensions from current format
-            if hasattr(current_format, 'calculate_text_area'):
-                # For TikTok Portrait format
-                if current_format.name == "TikTok Portrait (9:16)":
-                    text_area_height = 960  # Bottom half of 1920px height
-                    max_line_width = 1000  # 1080px - 80px margins
-                # For Instagram Square format
-                elif current_format.name == "Instagram Square (1:1)":
-                    text_area_height = 200  # Fixed text overlay height
-                    max_line_width = 1020  # 1080px - 60px margins
-                # For YouTube Landscape format
-                elif current_format.name == "YouTube Landscape (16:9)":
-                    text_area_height = 150  # Fixed text overlay height
-                    max_line_width = 1820  # 1920px - 100px margins
-                else:
-                    # Default fallback
-                    text_area_height = 400
-                    max_line_width = 1000
+            format_name = self._current_video_format_name()
+            if _is_landscape_format(format_name):
+                # YouTube export: square image left, text panel on the right (1080px tall at 1080p).
+                text_area_height = 1080
+                max_line_width = 760
+            elif "Square" in format_name:
+                text_area_height = 200
+                max_line_width = 1020
             else:
-                # Fallback dimensions
-                text_area_height = 400
+                text_area_height = 960
                 max_line_width = 1000
             
             # Create temporary font for measurement
@@ -1453,9 +2017,9 @@ class ImageGroupWidget(QWidget):
         finally:
             self.images_list.blockSignals(False)
         self.on_image_selected(image_index)
-        self.set_active_text_box(text_index)
-        self.highlight_spelling_errors(self.text_edit.toPlainText())
-        self.text_edit.setFocus()
+        self.highlight_spelling_errors(self._current_caption_text())
+        if hasattr(self, "text_edit"):
+            self.text_edit.setFocus()
 
     def validate_text_settings(self):
         """Validate current text settings and show warnings"""
@@ -1463,7 +2027,7 @@ class ImageGroupWidget(QWidget):
             return True
         self._validating_text = True
         try:
-            text = self.text_edit.toPlainText()
+            text = self._current_caption_text()
             self.highlight_spelling_errors(text)
             self.text_overflow_warning = False
             if self.spelling_errors and hasattr(self.parent, 'status_bar'):
@@ -1475,36 +2039,24 @@ class ImageGroupWidget(QWidget):
             self._validating_text = False
             
     def update_group_header(self):
-        """Update the group header text with the current group number"""
+        """Show the draft bundle folder name in the group header."""
         if hasattr(self, 'header'):
-            self.header.setText(f"Image group #{self.group_number}")
+            self.header.setText(self._draft_folder_display_name())
         
-    def paste_text(self):
-        """Paste text from clipboard into the text area"""
-        from PyQt6.QtWidgets import QApplication
-        clipboard = QApplication.clipboard()
-        text = clipboard.text()
-        
-        if text:
-            # Insert text at current cursor position or replace current text
-            if self.text_edit.toPlainText().strip():
-                # If there's existing text, append to it
-                current_text = self.text_edit.toPlainText()
-                self.text_edit.setPlainText(current_text + "\n" + text)
-            else:
-                # If text area is empty, just paste the text
-                self.text_edit.setPlainText(text)
-            
-            # Trigger text changed event
-            self.on_text_changed()
-
-
+    def flush_editor_state(self) -> None:
+        """Persist caption editor and per-image overlays before hiding or saving."""
+        self._stash_active_caption()
+        self._save_current_image_overlay()
 
     def get_group_data(self):
         """Get the current group data"""
-        self._save_current_image_overlay()
+        self.flush_editor_state()
         return {
             'widget': self,
+            'bundle_dir': self.bundle_dir,
+            'draft_json_path': self.draft_json_path,
+            'shared_bundle': self.shared_bundle,
+            'audio_group_index': self._audio_group_index(),
             'images': self.images.copy(),
             'text': self.text,
             'font': self.font,
@@ -1516,14 +2068,18 @@ class ImageGroupWidget(QWidget):
             'image_overlays': {k: dict(v) for k, v in self.image_overlays.items()},
             'text_box': dict(self.text_boxes[0]),
             'text_boxes': [dict(b) for b in self.text_boxes],
-            'texts': list(_normalize_texts_boxes(self.get_image_overlay())[0]),
+            'texts': list(self.texts),
+            'dual_caption': self.dual_caption,
             'text_align': self.text_align,
             'text_color': self.text_color,
         }
 
     def update_slide_layout(self, image_crop: dict, text_boxes: list) -> None:
         self.set_image_crop(image_crop)
-        self.text_boxes = [dict(b) for b in text_boxes]
+        defaults = _default_text_boxes()
+        self.text_boxes = [dict(b) for b in text_boxes[:2]]
+        while len(self.text_boxes) < 2:
+            self.text_boxes.append(dict(defaults[len(self.text_boxes)]))
         self.text_box = self.text_boxes[0]
         self._save_current_image_overlay()
         path = self._current_image_path()
@@ -1547,31 +2103,34 @@ class ImageGroupWidget(QWidget):
             self.image_overlays = {}
             for i, img in enumerate(self.images):
                 if img in loaded_overlays:
-                    self.image_overlays[img] = loaded_overlays[img]
+                    ov = dict(loaded_overlays[img])
+                    texts, boxes = _normalize_texts_boxes(ov)
+                    ov["texts"] = texts
+                    ov["text_boxes"] = boxes
+                    ov["text"] = texts[0]
+                    ov["text_box"] = dict(boxes[0])
+                    ov["dual_caption"] = is_dual_caption(ov, texts)
+                    self.image_overlays[img] = ov
                 else:
                     self.image_overlays[img] = self._make_default_overlay()
                     self.image_overlays[img]["image_crop"] = dict(
                         self.image_crops.get(img, legacy_crop)
                     )
-                    boxes = _default_text_boxes()
-                    self.image_overlays[img]["text_boxes"] = [dict(legacy_text_box), dict(boxes[1])]
+                    self.image_overlays[img]["text_boxes"] = [dict(legacy_text_box)]
                     self.image_overlays[img]["text_box"] = dict(legacy_text_box)
-                    self.image_overlays[img]["text_box2"] = dict(boxes[1])
-                    texts = ["", ""]
                     if i == 0 and self.text:
-                        texts[0] = self.text
-                    self.image_overlays[img]["texts"] = texts
-                    self.image_overlays[img]["text"] = texts[0]
-                    self.image_overlays[img]["text2"] = texts[1]
+                        self.image_overlays[img]["texts"] = [self.text]
+                        self.image_overlays[img]["text"] = self.text
                 self.image_crops[img] = dict(
                     self.image_overlays[img].get("image_crop", legacy_crop)
                 )
             if self.images:
                 idx = min(self.selected_image_index, len(self.images) - 1)
                 self.selected_image_index = idx
-                self.update_images_list()
-                self._apply_image_overlay(self.images[idx])
-    
+            self.update_images_list()
+            if self.images:
+                self._apply_image_overlay(self.images[self.selected_image_index])
+
     def get_preview_pixmap(self):
         """Get a preview pixmap for this group"""
         from PyQt6.QtGui import QPainter, QFont, QColor

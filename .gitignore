@@ -1,6 +1,8 @@
 .env
 .env.txt
 app_settings.json
+models/
+edge_voice_cache.json
 __pycache__/
 *.pyc
 .venv/
@@ -8,6 +10,7 @@ logs/
 workspace/
 outbox/
 output/
+drafts/
 *.mp4
 *.mov
 *.wav

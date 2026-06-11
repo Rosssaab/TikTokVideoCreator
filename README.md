@@ -1,6 +1,6 @@
-# PocketLawyer-TikTok
+# TikTokVideoCreator
 
-Single workspace: **DesktopVideoApp** (screenshots + text + Azure TTS → MP4) plus a light posting pipeline.
+Single workspace: screenshots + captions + **your own voice recordings** (no text-to-speech) → MP4, plus a light posting pipeline. Speech-to-text fills captions from recordings.
 
 ## Run the video app
 
@@ -16,18 +16,15 @@ PowerShell needs `.\` for local scripts. Alternatives:
 python main.py
 ```
 
-Azure TTS: `python setup_azure_tts.py` (or keep existing `app_settings.json`).
-
 ## Layout
 
 | Path | Purpose |
 |------|---------|
 | `main.py`, `video_*.py`, … | Video editor (from DesktopVideoApp) |
-| `drafts/` | Saved slide projects |
+| Draft bundles (user-chosen folder) | Saved slide projects, images, and recordings |
 | `sources/screenshots/` | Drop raw screenshots here |
 | `outbox/ready/` | Finished MP4s — review before upload |
 | `outbox/posted/` | Archive after social upload |
-| `output/` | Temp WAV/audio while rendering |
 | `tools/` | `validate_manifest.py`, `archive_posted.py` |
 | `manifests/` | Example TikTok sidecar JSON |
 | `PROJECT-BRIEF.md` | Full workflow notes |

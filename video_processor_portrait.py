@@ -13,7 +13,6 @@ import wave
 import math
 import struct
 
-# TTS is now handled by tts_engines.py with Azure TTS only
 
 # Try to import audio libraries
 try:
@@ -331,7 +330,6 @@ class PortraitVideoProcessor:
                 # During voice - use word highlighting with proper timing
                 # Calculate time relative to voice start (after whoosh)
                 voice_time = current_time - whoosh_duration
-                print(f"DEBUG: Opening screen - frame {frame_idx}, current_time: {current_time:.2f}s, whoosh_duration: {whoosh_duration:.2f}s, voice_time: {voice_time:.2f}s")
                 final_frame = self._add_text_overlay(base_frame, opening_text, font_name, font_size, line_spacing, 
                                                    width, height, image_height, 'highlight', voice_time, group_audio_duration)
             
@@ -495,7 +493,7 @@ class PortraitVideoProcessor:
         
         # Calculate frames for the closing sequence
         total_frames = int(actual_duration * fps)
-        print(f"DEBUG: Closing screen will be {actual_duration:.2f}s long (based on TTS audio), creating {total_frames} frames")
+        print(f"DEBUG: Closing screen will be {actual_duration:.2f}s long (based on recorded audio), creating {total_frames} frames")
         
         # Create reverse spinning and zooming effect - ONLY for the image in top half
         print(f"DEBUG: Applying reverse spinning and zooming effects to closing screen over {total_frames} frames")
@@ -680,19 +678,20 @@ class PortraitVideoProcessor:
             if not groups_data:
                 raise ValueError("No groups data provided")
 
-            # Get settings — dimensions follow selected format (not stale spin-box values)
+            from video_formats import resolve_output_dimensions, normalize_output_quality, get_encoding_crf
+
+            wav_folder = settings.get('wav_files_folder')
+            self.output_dir = wav_folder or ''
+            self._groups_data = list(groups_data)
+
             format_name = settings.get('format', settings.get('video_format', 'TikTok Portrait (9:16)'))
-            if 'Portrait' in format_name or '9:16' in format_name:
-                width, height = 1080, 1920
-            elif 'Square' in format_name or '1:1' in format_name:
-                width, height = 1080, 1080
-            elif 'Landscape' in format_name or '16:9' in format_name:
-                width, height = 1920, 1080
-            else:
-                width = settings.get('width', 1080)
-                height = settings.get('height', 1920)
+            self._output_quality = normalize_output_quality(settings.get('quality', 'medium'))
+            width, height = resolve_output_dimensions(format_name, self._output_quality)
             fps = settings.get('fps', 30)
-            print(f"DEBUG: Video output dimensions: {width}x{height} ({format_name})")
+            print(
+                f"DEBUG: Video output dimensions: {width}x{height} ({format_name}, "
+                f"quality={self._output_quality}, crf={get_encoding_crf(self._output_quality)})"
+            )
             style = settings.get('style', 'standard')
             transition = settings.get('transition', 'crossfade')
             output_format = settings.get('output_format', 'mp4')
@@ -709,6 +708,7 @@ class PortraitVideoProcessor:
 
             # Initialize audio files list for later audio addition
             self.audio_files = []
+            self._voice_enhancement = settings.get("voice_enhancement")
             
             # Initialize global word tracking for highlighting
             self._global_word_offset = 0
@@ -740,7 +740,7 @@ class PortraitVideoProcessor:
 
             if groups_data and len(groups_data) > 0:
                 first_group = groups_data[0]
-                first_group_text = self._slide_tts_text(first_group, 0)
+                first_group_text = self._slide_caption_text(first_group, 0)
                 if first_group_text:
                     opening_text = first_group_text
                     print(f"DEBUG: Using text from first image for opening screen: '{opening_text}'")
@@ -752,7 +752,7 @@ class PortraitVideoProcessor:
                 last_group = groups_data[-1]
                 last_images = last_group.get('images', [])
                 last_img_idx = max(0, len(last_images) - 1)
-                last_group_text = self._slide_tts_text(last_group, last_img_idx)
+                last_group_text = self._slide_caption_text(last_group, last_img_idx)
                 if last_group_text:
                     closing_text = last_group_text
                     print(f"DEBUG: Using text from last image for closing screen: '{closing_text}'")
@@ -809,7 +809,7 @@ class PortraitVideoProcessor:
                 images = group_data.get('images', [])
                 default_crop = group_data.get('image_crop', {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 1.0})
                 image_crops = group_data.get('image_crops', {})
-                text_box = group_data.get('text_box')
+                text_box = group_data.get('text_box') or self._default_text_box_for_slides()
 
                 if not images:
                     continue
@@ -877,16 +877,25 @@ class PortraitVideoProcessor:
                         f"{current_image_frames} frames ({voice_duration:.2f}s), text='{preview}'"
                     )
                     
+                    cached_render_key = None
+                    cached_output_frame = None
                     for frame_idx in range(current_image_frames):
                         if frame_idx % 30 == 0 and frame_progress_callback:
                             progress_percent = 80 + (group_idx * 2) + (img_idx * 1) + (frame_idx / current_image_frames)
                             frame_progress_callback(int(progress_percent), f"Processing Group {group_idx + 1} image {img_idx + 1}")
-                        
-                        frame = img_resized.copy()
+
                         current_time = slide_time(frame_idx)
+                        render_key = self._slide_render_key(slide, text_display_mode, current_time, voice_duration)
+                        if render_key is not None and render_key == cached_render_key and cached_output_frame is not None:
+                            out.write(cached_output_frame)
+                            continue
+
                         frame = self._overlay_frame(
-                            frame, slide, width, height, text_display_mode, current_time, voice_duration
+                            img_resized.copy(), slide, width, height, text_display_mode, current_time, voice_duration
                         )
+                        if render_key is not None:
+                            cached_render_key = render_key
+                            cached_output_frame = frame
                         out.write(frame)
                     
                     group_frame_count += current_image_frames
@@ -979,12 +988,13 @@ class PortraitVideoProcessor:
             out.release()
 
             # Add audio to the video if we have audio files
+            skip_audio_mux = bool(settings.get('skip_audio_mux', False))
             print(f"DEBUG: Audio files list: {self.audio_files if hasattr(self, 'audio_files') else 'No audio_files attribute'}")
-            if hasattr(self, 'audio_files') and self.audio_files:
+            if skip_audio_mux:
+                print("DEBUG: skip_audio_mux enabled — video exported without baked-in audio")
+            elif hasattr(self, 'audio_files') and self.audio_files:
                 try:
                     print(f"DEBUG: Adding audio to video... Found {len(self.audio_files)} audio files")
-                    # Close the video writer before adding audio
-                    out.release()
                     self._add_audio_to_video(output_path)
                     print("DEBUG: Audio added successfully!")
                 except Exception as e:
@@ -993,8 +1003,6 @@ class PortraitVideoProcessor:
                     print(f"DEBUG: Audio error traceback: {traceback.format_exc()}")
             else:
                 print("DEBUG: No audio files to add to video")
-                # Make sure to close the video writer
-                out.release()
 
             print(f"Video created successfully: {output_path}")
             return output_path
@@ -1207,51 +1215,45 @@ class PortraitVideoProcessor:
         return path
 
     def _slide_audio_path(self, group_idx: int, img_idx: int | None = None) -> str | None:
-        """Resolve per-image TTS audio (.wav or Edge .mp3), falling back to legacy group-level audio."""
-        from tts_engines import resolve_tts_audio_path
-        if img_idx is not None:
-            path = os.path.join(self.output_dir, f"audio_group_{group_idx}_img_{img_idx}.wav")
-            resolved = resolve_tts_audio_path(path)
-            if resolved:
-                return resolved
-        path = os.path.join(self.output_dir, f"audio_group_{group_idx}.wav")
-        return resolve_tts_audio_path(path)
+        """Resolve per-image voice audio for export (current group slides only)."""
+        from slide_audio import slide_export_audio_path, _slide_has_export_voice, resolve_audio_path, wav_folder_for_group_data
 
-    def _slide_tts_text(self, group_data: dict, img_idx: int) -> str:
-        """Combined TTS text for one slide (Text 1 + Text 2)."""
+        group_data = {}
+        if hasattr(self, "_groups_data") and 0 <= group_idx < len(self._groups_data):
+            group_data = self._groups_data[group_idx]
+        if img_idx is not None:
+            return slide_export_audio_path(group_data, group_idx, img_idx)
+        wav_folder, audio_idx = wav_folder_for_group_data(group_data, group_idx)
+        if wav_folder and _slide_has_export_voice(group_data, 0):
+            return resolve_audio_path(
+                os.path.join(wav_folder, f"audio_group_{audio_idx}.wav")
+            )
+        return None
+
+    def _slide_caption_text(self, group_data: dict, img_idx: int) -> str:
+        """Caption text for one slide."""
         overlays = group_data.get('image_overlays', {})
         images = group_data.get('images', [])
         if overlays and 0 <= img_idx < len(images):
             ov = overlays.get(images[img_idx], {})
-            texts = ov.get('texts')
-            if texts is None:
-                texts = [ov.get('text', ''), ov.get('text2', '')]
-            parts = [str(t).strip() for t in texts if t and str(t).strip()]
-            if parts:
-                return '. '.join(parts)
+            from slide_text_layout import normalize_texts_boxes
+
+            texts, _ = normalize_texts_boxes(ov)
+            caption = (texts[0] or '').strip()
+            if caption:
+                return caption
         if img_idx == 0:
             return (group_data.get('text', '') or '').strip()
         return ''
 
-    def _default_text_boxes(self):
-        return [
-            {"x": 0.05, "y": 0.68, "w": 0.9, "h": 0.28},
-            {"x": 0.05, "y": 0.05, "w": 0.9, "h": 0.18},
-        ]
-
     def _normalize_slide_texts_boxes(self, data, text_box_default):
-        texts = data.get('texts')
-        if texts is None:
-            texts = [data.get('text', ''), data.get('text2', '')]
-        texts = list(texts) + ['', '']
-        texts = texts[:2]
-        defaults = self._default_text_boxes()
-        boxes = data.get('text_boxes')
-        if boxes is None:
-            boxes = [data.get('text_box', text_box_default or defaults[0]), data.get('text_box2', defaults[1])]
-        boxes = [dict(b) for b in boxes] + [dict(defaults[i]) for i in range(len(boxes), 2)]
-        boxes = boxes[:2]
-        return texts, boxes
+        from slide_text_layout import normalize_texts_boxes
+
+        payload = dict(data)
+        defaults = self._default_text_boxes_for_slides()
+        if text_box_default and not payload.get('text_box') and not payload.get('text_boxes'):
+            payload['text_box'] = text_box_default
+        return normalize_texts_boxes(payload, defaults)
 
     def _slide_has_text(self, meta) -> bool:
         texts = meta.get('texts', [meta.get('text', '')])
@@ -1275,6 +1277,9 @@ class PortraitVideoProcessor:
                 'text_boxes': boxes,
                 'text': texts[0],
                 'text_box': boxes[0],
+                'dual_caption': ov.get('dual_caption', bool((texts[1] or '').strip())),
+                'word_timings': list(ov.get('word_timings') or []),
+                'voice_transcript': (ov.get('voice_transcript') or '').strip(),
                 'font_name': ov.get('font', base['font_name']),
                 'font_size': ov.get('font_size', base['font_size']),
                 'line_spacing': ov.get('line_spacing', base['line_spacing']),
@@ -1298,8 +1303,6 @@ class PortraitVideoProcessor:
     def _build_group_slides(self, group_data, group_idx, width, height, images, default_crop, image_crops, text_box_default):
         overlays = group_data.get('image_overlays', {})
         use_per_image = bool(overlays)
-        output_dir = "output"
-        group_audio = os.path.join(output_dir, f"audio_group_{group_idx}.wav")
         slides = []
         for img_idx, img_path in enumerate(images):
             if not os.path.exists(img_path):
@@ -1312,28 +1315,114 @@ class PortraitVideoProcessor:
             meta = self._slide_overlay_defaults(
                 group_data, img_path, img_idx, image_crops, default_crop, text_box_default
             )
-            from tts_engines import resolve_tts_audio_path
-            per_audio = resolve_tts_audio_path(
-                os.path.join(output_dir, f"audio_group_{group_idx}_img_{img_idx}.wav")
-            )
+            from slide_audio import slide_export_audio_path
+
+            per_audio = slide_export_audio_path(group_data, group_idx, img_idx)
             if use_per_image and per_audio:
                 duration = self._read_wav_duration(per_audio)
             elif use_per_image:
                 duration = 3.0 if self._slide_has_text(meta) else 2.0
-            elif group_data.get('text', '').strip() and os.path.exists(group_audio):
-                duration = self._read_wav_duration(group_audio) / max(1, len(images))
             else:
                 duration = 3.0 if self._slide_has_text(meta) else 2.0
-            frame = self._crop_fill_image(img, meta['image_crop'], width, height)
+            frame = self._layout_slide_frame(img, meta['image_crop'], width, height)
             slides.append({**meta, 'frame': frame, 'duration': duration})
         return slides
 
+    def _layout_slide_frame(self, img, crop, width, height):
+        """Place cropped image on the export frame (portrait: full-frame fill)."""
+        return self._crop_fill_image(img, crop, width, height)
+
+    def _default_text_boxes_for_slides(self) -> list[dict]:
+        from slide_text_layout import default_text_boxes
+        return default_text_boxes()
+
+    def _default_text_box_for_slides(self) -> dict:
+        return self._default_text_boxes_for_slides()[0]
+
+    def _slide_has_caption(self, slide) -> bool:
+        texts = slide.get('texts', [slide.get('text', '')])
+        return any(t and str(t).strip() for t in texts)
+
+    def _slide_effective_text_mode(self, slide, settings_mode, voice_duration) -> str:
+        """Match preview: highlight captions on slides with voice recordings."""
+        mode = (settings_mode or 'show_all').lower()
+        if mode in ('progressive', 'frame_progressive'):
+            return 'frame_progressive' if mode == 'frame_progressive' else mode
+        if mode == 'highlight':
+            return 'highlight'
+        if voice_duration > 0 and self._slide_has_caption(slide):
+            return 'highlight'
+        return mode
+
+    def _slide_render_key(self, slide, text_display_mode, current_time, voice_duration):
+        """Cache key for frames where text overlay is unchanged."""
+        effective_mode = self._slide_effective_text_mode(slide, text_display_mode, voice_duration)
+        if effective_mode == 'show_all':
+            return 'static'
+        if effective_mode == 'highlight':
+            texts = slide.get('texts', [slide.get('text', '')])
+            dual = slide.get('dual_caption') and len(texts) > 1 and bool((texts[1] or '').strip())
+            if dual:
+                from caption_playback import dual_caption_state_at_time
+
+                combined = " ".join(str(t).strip() for t in texts if t and str(t).strip())
+                original = slide.get('voice_transcript') or combined
+                return dual_caption_state_at_time(
+                    current_time,
+                    voice_duration,
+                    texts,
+                    slide.get('word_timings', []),
+                    original,
+                )
+            from caption_playback import highlight_index_at_time
+
+            return tuple(
+                highlight_index_at_time(
+                    current_time,
+                    voice_duration,
+                    slide.get('word_timings', []),
+                    slide.get('voice_transcript') or str(t),
+                    str(t),
+                )
+                for t in texts if t and str(t).strip()
+            )
+        return None
+
     def _overlay_frame(self, frame, slide, width, height, text_display_mode, current_time, voice_duration):
+        from caption_playback import dual_caption_state_at_time, highlight_index_at_time
+
         texts = slide.get('texts', [slide.get('text', '')])
         boxes = slide.get('text_boxes', [slide.get('text_box')])
-        for text, box in zip(texts, boxes):
+        effective_mode = self._slide_effective_text_mode(slide, text_display_mode, voice_duration)
+        dual_states = None
+        dual = slide.get('dual_caption') and len(texts) > 1 and bool((texts[1] or '').strip())
+        if dual and effective_mode == 'highlight':
+            combined = " ".join(str(t).strip() for t in texts if t and str(t).strip())
+            original = slide.get('voice_transcript') or combined
+            dual_states = dual_caption_state_at_time(
+                current_time,
+                voice_duration,
+                texts,
+                slide.get('word_timings', []),
+                original,
+            )
+        for i, (text, box) in enumerate(zip(texts, boxes)):
             if not text or not str(text).strip():
                 continue
+            forced_highlight = None
+            if dual_states is not None:
+                visible, highlight_idx = dual_states[i] if i < len(dual_states) else (True, -1)
+                if not visible:
+                    continue
+                forced_highlight = highlight_idx
+            elif effective_mode == 'highlight':
+                forced_highlight = highlight_index_at_time(
+                    current_time,
+                    voice_duration,
+                    slide.get('word_timings', []),
+                    slide.get('voice_transcript') or text,
+                    text,
+                )
             frame = self._add_text_overlay(
                 frame,
                 text,
@@ -1343,13 +1432,14 @@ class PortraitVideoProcessor:
                 width,
                 height,
                 height,
-                text_display_mode,
+                effective_mode,
                 current_time,
                 voice_duration,
                 text_box=box,
                 font_bold=slide.get('font_bold', True),
                 text_align=slide.get('text_align', 'center'),
                 text_color=slide.get('text_color', '#FFFFFF'),
+                forced_highlight_index=forced_highlight,
             )
         return frame
 
@@ -1364,7 +1454,7 @@ class PortraitVideoProcessor:
         right = max(right, left + 1)
         bottom = max(bottom, top + 1)
         cropped = img[top:bottom, left:right]
-        return cv2.resize(cropped, (target_w, target_h), interpolation=cv2.INTER_LANCZOS4)
+        return cv2.resize(cropped, (target_w, target_h), interpolation=cv2.INTER_LINEAR)
 
     @staticmethod
     def _parse_text_color(color):
@@ -1385,6 +1475,108 @@ class PortraitVideoProcessor:
         return box_x + (box_w - text_width) // 2
 
     TEXT_OUTLINE_THICKNESS = 4
+    TEXT_BOX_PADDING = 6
+
+    def _load_pil_font(self, font_name, font_size, font_bold=True):
+        """Load a PIL font at *font_size* (cached)."""
+        font_cache_key = f"{font_name}_{font_size}_{font_bold}"
+        if not hasattr(self, 'font_cache'):
+            self.font_cache = {}
+
+        if font_cache_key in self.font_cache:
+            return self.font_cache[font_cache_key]
+
+        font = None
+        font_mapping = {
+            'Comic Sans MS': ['comic.ttf', 'comicbd.ttf', 'comici.ttf', 'comicz.ttf'],
+            'Arial': ['arial.ttf', 'arial.ttc', 'ARIAL.TTF', 'ARIAL.TTC'],
+            'Times New Roman': ['times.ttf', 'timesbd.ttf', 'timesi.ttf', 'timesbi.ttf'],
+            'Verdana': ['verdana.ttf', 'verdanab.ttf', 'verdanai.ttf', 'verdanaz.ttf'],
+            'Tahoma': ['tahoma.ttf', 'tahomabd.ttf'],
+            'Georgia': ['georgia.ttf', 'georgiab.ttf', 'georgiai.ttf', 'georgiaz.ttf'],
+            'Impact': ['impact.ttf', 'IMPACT.TTF'],
+            'Courier New': ['cour.ttf', 'courbd.ttf', 'couri.ttf', 'courbi.ttf'],
+            'Trebuchet MS': ['trebuc.ttf', 'trebucbd.ttf', 'trebucit.ttf', 'trebucbi.ttf'],
+            'Lucida Console': ['lucon.ttf', 'LUCON.TTF'],
+            'Microsoft Sans Serif': ['micross.ttf', 'MICROSS.TTF'],
+            'Segoe UI': ['segoeui.ttf', 'segoeuib.ttf', 'segoeuii.ttf', 'segoeuiz.ttf'],
+        }
+        bold_variants = {
+            'Arial': ['arialbd.ttf', 'ARIALBD.TTF'],
+            'Comic Sans MS': ['comicbd.ttf'],
+            'Times New Roman': ['timesbd.ttf'],
+            'Verdana': ['verdanab.ttf'],
+            'Tahoma': ['tahomabd.ttf'],
+            'Georgia': ['georgiab.ttf'],
+            'Courier New': ['courbd.ttf'],
+            'Trebuchet MS': ['trebucbd.ttf'],
+            'Segoe UI': ['segoeuib.ttf'],
+        }
+
+        font_files = list(font_mapping.get(font_name, []))
+        if font_bold:
+            font_files = bold_variants.get(font_name, []) + font_files
+        else:
+            bold_names = set(bold_variants.get(font_name, []))
+            font_files = [f for f in font_files if f not in bold_names]
+
+        font_files.extend([
+            f"{font_name}.ttf",
+            f"{font_name}.TTF",
+            f"{font_name.lower()}.ttf",
+            f"{font_name.lower()}.TTF",
+            f"{font_name.replace(' ', '')}.ttf",
+            f"{font_name.replace(' ', '').lower()}.ttf",
+        ])
+
+        for font_file in font_files:
+            font_path = f"C:/Windows/Fonts/{font_file}"
+            try:
+                if os.path.exists(font_path):
+                    font = ImageFont.truetype(font_path, font_size)
+                    break
+            except Exception:
+                continue
+
+        if font is None:
+            font = ImageFont.load_default()
+
+        self.font_cache[font_cache_key] = font
+        return font
+
+    def _wrapped_line_count(self, draw, text, font, max_line_width, line_spacing) -> tuple[int, int]:
+        """Return (wrapped_line_count, line_height_px) for *text* inside a box."""
+        wrapped_rows: list[str] = []
+        for line in (text or "").split('\n'):
+            if not line.strip():
+                wrapped_rows.append("")
+                continue
+            wrapped_rows.extend(self._wrap_text(draw, line, font, max_line_width))
+        bbox = draw.textbbox((0, 0), "Ay", font=font)
+        line_height = max(1, int((bbox[3] - bbox[1]) * line_spacing))
+        return max(1, len(wrapped_rows)), line_height
+
+    def _fitted_font_size_for_box(
+        self, draw, text, box_inner_w, box_inner_h, font_name, font_size, line_spacing,
+        video_width, font_bold=True,
+    ) -> int:
+        """Shrink font until wrapped caption lines fit — mirrors slide preview."""
+        from slide_text_layout import PREVIEW_REF_W
+
+        pad = self.TEXT_BOX_PADDING
+        inner_w = max(1, int(box_inner_w) - pad * 2)
+        inner_h = max(1, int(box_inner_h) - pad * 2)
+        scaled_base = max(8, int(round(font_size * video_width / PREVIEW_REF_W)))
+        size = scaled_base
+        while size >= 8:
+            font = self._load_pil_font(font_name, size, font_bold)
+            line_count, line_height = self._wrapped_line_count(
+                draw, text, font, inner_w, line_spacing,
+            )
+            if line_count * line_height <= inner_h:
+                return size
+            size -= 1
+        return 8
 
     def _draw_text_outline(self, draw, x, y, text, font, outline_color, thickness=None):
         thickness = thickness or self.TEXT_OUTLINE_THICKNESS
@@ -1393,17 +1585,12 @@ class PortraitVideoProcessor:
                 if dx or dy:
                     draw.text((x + dx, y + dy), text, fill=outline_color, font=font)
 
-    def _draw_word_glow(self, draw, x, y, word, font, is_current=False):
-        """Draw yellow glow behind a word; brighter while active, dimmer once read."""
+    def _draw_word_glow(self, draw, x, y, word, font, is_current=False, base_fill=(255, 255, 255)):
+        """Draw highlighted word — matches preview voice playback styling."""
         if is_current:
-            glow_color, fill_color, max_radius = (255, 230, 0), (255, 255, 100), 9
+            fill_color = (255, 230, 80)
         else:
-            glow_color, fill_color, max_radius = (210, 210, 0), (235, 235, 60), 6
-        for glow_radius in range(max_radius, 0, -1):
-            for dx in range(-glow_radius, glow_radius + 1):
-                for dy in range(-glow_radius, glow_radius + 1):
-                    if dx * dx + dy * dy <= glow_radius * glow_radius:
-                        draw.text((x + dx, y + dy), word, fill=glow_color, font=font)
+            fill_color = tuple(int(c * 0.72) for c in base_fill[:3])
         self._draw_text_outline(draw, x, y, word, font, (0, 0, 0))
         draw.text((x, y), word, fill=fill_color, font=font)
 
@@ -1433,7 +1620,11 @@ class PortraitVideoProcessor:
                 and highlight_word_index >= 0
                 and idx <= highlight_word_index
             ):
-                self._draw_word_glow(draw, word_x, current_y, word, font, is_current=(idx == highlight_word_index))
+                self._draw_word_glow(
+                    draw, word_x, current_y, word, font,
+                    is_current=(idx == highlight_word_index),
+                    base_fill=fill_color,
+                )
             else:
                 self._draw_text_outline(draw, word_x, current_y, word, font, outline_color)
                 draw.text((word_x, current_y), word, fill=fill_color, font=font)
@@ -1442,130 +1633,71 @@ class PortraitVideoProcessor:
 
     def _add_text_overlay(self, frame, text, font_name, font_size, line_spacing, width, height, image_height, 
                          text_display_mode='show_all', current_time=0, total_duration=0, text_box=None, font_bold=True,
-                         text_align='center', text_color='#FFFFFF'):
+                         text_align='center', text_color='#FFFFFF', forced_highlight_index=None):
         """Add text overlay to a frame with different display modes"""
         # Convert to PIL for text overlay
         frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
         draw = ImageDraw.Draw(frame_pil)
 
-        # Scale font size to match preview appearance in video
-        preview_width = 400
-        video_width = width  # This is 1080px
-        scale_factor = video_width / preview_width  # 2.7x scaling
-        scaled_font_size = int(font_size * scale_factor)
-        
-        # Load font (cached per group to avoid reloading)
-        font_cache_key = f"{font_name}_{scaled_font_size}_{font_bold}"
-        if not hasattr(self, 'font_cache'):
-            self.font_cache = {}
-        
-        if font_cache_key not in self.font_cache:
-            font = None
-            
-            # Map common font names to their actual file names
-            font_mapping = {
-                'Comic Sans MS': ['comic.ttf', 'comicbd.ttf', 'comici.ttf', 'comicz.ttf'],
-                'Arial': ['arial.ttf', 'arial.ttc', 'ARIAL.TTF', 'ARIAL.TTC'],
-                'Times New Roman': ['times.ttf', 'timesbd.ttf', 'timesi.ttf', 'timesbi.ttf'],
-                'Verdana': ['verdana.ttf', 'verdanab.ttf', 'verdanai.ttf', 'verdanaz.ttf'],
-                'Tahoma': ['tahoma.ttf', 'tahomabd.ttf'],
-                'Georgia': ['georgia.ttf', 'georgiab.ttf', 'georgiai.ttf', 'georgiaz.ttf'],
-                'Impact': ['impact.ttf', 'IMPACT.TTF'],
-                'Courier New': ['cour.ttf', 'courbd.ttf', 'couri.ttf', 'courbi.ttf'],
-                'Trebuchet MS': ['trebuc.ttf', 'trebucbd.ttf', 'trebucit.ttf', 'trebucbi.ttf'],
-                'Lucida Console': ['lucon.ttf', 'LUCON.TTF'],
-                'Microsoft Sans Serif': ['micross.ttf', 'MICROSS.TTF'],
-                'Segoe UI': ['segoeui.ttf', 'segoeuib.ttf', 'segoeuii.ttf', 'segoeuiz.ttf']
-            }
-            bold_variants = {
-                'Arial': ['arialbd.ttf', 'ARIALBD.TTF'],
-                'Comic Sans MS': ['comicbd.ttf'],
-                'Times New Roman': ['timesbd.ttf'],
-                'Verdana': ['verdanab.ttf'],
-                'Tahoma': ['tahomabd.ttf'],
-                'Georgia': ['georgiab.ttf'],
-                'Courier New': ['courbd.ttf'],
-                'Trebuchet MS': ['trebucbd.ttf'],
-                'Segoe UI': ['segoeuib.ttf'],
-            }
-            
-            font_files = list(font_mapping.get(font_name, []))
-            if font_bold:
-                font_files = bold_variants.get(font_name, []) + font_files
-            else:
-                bold_names = set(bold_variants.get(font_name, []))
-                font_files = [f for f in font_files if f not in bold_names]
-            
-            # Also try the original font name with common extensions
-            font_files.extend([
-                f"{font_name}.ttf",
-                f"{font_name}.TTF",
-                f"{font_name.lower()}.ttf",
-                f"{font_name.lower()}.TTF",
-                f"{font_name.replace(' ', '')}.ttf",
-                f"{font_name.replace(' ', '').lower()}.ttf"
-            ])
-            
-            # Try to load the font
-            for font_file in font_files:
-                font_path = f"C:/Windows/Fonts/{font_file}"
-                try:
-                    if os.path.exists(font_path):
-                        font = ImageFont.truetype(font_path, scaled_font_size)
-                        print(f"DEBUG: Successfully loaded font '{font_name}' from {font_path}")
-                        break
-                except Exception as e:
-                    print(f"DEBUG: Failed to load font '{font_name}' from {font_path}: {e}")
-                    continue
-            
-            if font is None:
-                print(f"DEBUG: Could not load font '{font_name}', using default font")
-                font = ImageFont.load_default()
-            
-            self.font_cache[font_cache_key] = font
-        else:
-            font = self.font_cache[font_cache_key]
+        from slide_text_layout import PREVIEW_REF_W
+
+        scaled_font_size = max(8, int(round(font_size * width / PREVIEW_REF_W)))
 
         if text_box:
             box_x = int(text_box.get('x', 0.05) * width)
             box_y = int(text_box.get('y', 0.68) * height)
             box_w = max(40, int(text_box.get('w', 0.9) * width))
             box_h = max(40, int(text_box.get('h', 0.28) * height))
+            fitted_size = self._fitted_font_size_for_box(
+                draw, text, box_w, box_h, font_name, font_size, line_spacing, width, font_bold,
+            )
+            font = self._load_pil_font(font_name, fitted_size, font_bold)
             lines = text.split('\n') if text else []
             if not lines:
                 lines = [text] if text else []
             if text_display_mode == 'frame_progressive':
                 lines = self._get_frame_progressive_text(text, current_time, total_duration)
             highlight_word_index = (
-                self._get_current_word_index(text, current_time, total_duration)
-                if text_display_mode == 'highlight' else -1
+                forced_highlight_index
+                if text_display_mode == 'highlight' and forced_highlight_index is not None
+                else -1
             )
-            line_height = int(scaled_font_size * line_spacing)
-            max_line_width = box_w - 16
-            current_y = box_y + 8
+            pad = self.TEXT_BOX_PADDING
+            inner_w = max(1, box_w - pad * 2)
+            bbox = draw.textbbox((0, 0), "Ay", font=font)
+            line_height = max(1, int((bbox[3] - bbox[1]) * line_spacing))
+            wrapped_rows: list[str] = []
+            for line in lines:
+                if not line.strip():
+                    wrapped_rows.append("")
+                    continue
+                wrapped_rows.extend(self._wrap_text(draw, line, font, inner_w))
+            total_text_h = len(wrapped_rows) * line_height
+            current_y = box_y + max(pad, (box_h - total_text_h) // 2)
             outline_color = (0, 0, 0)
             fill_color = self._parse_text_color(text_color)
             word_counter = 0
-            for line in lines:
-                if not line.strip():
+            for wrapped in wrapped_rows:
+                if not wrapped:
                     current_y += line_height
                     continue
-                for wrapped in self._wrap_text(draw, line, font, max_line_width):
-                    if current_y + line_height > box_y + box_h:
-                        break
-                    bbox = draw.textbbox((0, 0), wrapped, font=font)
-                    tw = bbox[2] - bbox[0]
-                    tx = self._text_x_for_align(text_align, box_x, box_w, tw)
-                    if text_display_mode == 'highlight':
-                        word_counter = self._draw_wrapped_line_words(
-                            draw, wrapped, tx, current_y, font, text_display_mode,
-                            highlight_word_index, word_counter, outline_color, fill_color,
-                        )
-                    else:
-                        self._draw_text_outline(draw, tx, current_y, wrapped, font, outline_color)
-                        draw.text((tx, current_y), wrapped, fill=fill_color, font=font)
-                    current_y += line_height
+                if current_y + line_height > box_y + box_h - pad:
+                    break
+                bbox = draw.textbbox((0, 0), wrapped, font=font)
+                tw = bbox[2] - bbox[0]
+                tx = self._text_x_for_align(text_align, box_x, box_w, tw, padding=pad)
+                if text_display_mode == 'highlight' and highlight_word_index >= 0:
+                    word_counter = self._draw_wrapped_line_words(
+                        draw, wrapped, tx, current_y, font, text_display_mode,
+                        highlight_word_index, word_counter, outline_color, fill_color,
+                    )
+                else:
+                    self._draw_text_outline(draw, tx, current_y, wrapped, font, outline_color)
+                    draw.text((tx, current_y), wrapped, fill=fill_color, font=font)
+                current_y += line_height
             return cv2.cvtColor(np.array(frame_pil), cv2.COLOR_RGB2BGR)
+
+        font = self._load_pil_font(font_name, scaled_font_size, font_bold)
 
         # Legacy: text in bottom half of video
         text_area_y = image_height
@@ -1818,12 +1950,6 @@ class PortraitVideoProcessor:
         
         return lines if lines else [text]
     
-    def _generate_local_audio(self, text, output_path):
-        """Generate audio using local TTS - DEPRECATED, use tts_engines.py instead"""
-        raise NotImplementedError("Local TTS generation is deprecated. Use tts_engines.py with Azure TTS instead.")
-    
-
-
     def cleanup(self):
         """Clean up temporary files"""
         try:
@@ -1832,55 +1958,99 @@ class PortraitVideoProcessor:
         except:
             pass
     
+    def _close_moviepy_clip(self, clip) -> None:
+        if clip is None:
+            return
+        try:
+            clip.close()
+        except Exception:
+            pass
+
     def _add_audio_to_video(self, video_path):
         """Add audio to the video using moviepy"""
+        if not MOVIEPY_AVAILABLE:
+            print("DEBUG: moviepy not available, skipping audio addition")
+            return
+
+        import gc
+        import time
+        import uuid
+
+        from audio_enhance import prepare_audio_clip_for_video_export
+
+        video = None
+        final_audio = None
+        video_with_audio = None
+        audio_clips = []
+        temp_output = os.path.join(self.temp_dir, f"mux_{uuid.uuid4().hex}.mp4")
+        mux_ok = False
+
         try:
-            if not MOVIEPY_AVAILABLE:
-                print("DEBUG: moviepy not available, skipping audio addition")
-                return
-            
-            # Load the video
             video = VideoFileClip(video_path)
-            
-            # Create audio clips from the generated audio files
-            audio_clips = []
+
+            voice_settings = getattr(self, "_voice_enhancement", None)
             for audio_file, duration in self.audio_files:
                 if audio_file == SILENCE_MARKER:
                     silence_path = self._silence_wav_path(duration or 0.1)
                     if os.path.exists(silence_path):
                         audio_clips.append(AudioFileClip(silence_path))
                 elif os.path.exists(audio_file):
-                    audio_clips.append(AudioFileClip(audio_file))
-            
-            if audio_clips:
-                # Concatenate all audio clips
-                final_audio = concatenate_audioclips(audio_clips)
-                
-                # Set the audio to the video
-                video_with_audio = video
-                video_with_audio.audio = final_audio
-                
-                # Create temporary output path
-                temp_output = video_path.replace('.mp4', '_with_audio.mp4')
-                
-                # Write the video with audio
-                video_with_audio.write_videofile(temp_output, codec='libx264', audio_codec='aac')
-                
-                # Replace the original file
-                import shutil
-                shutil.move(temp_output, video_path)
-                
-                # Clean up
-                video.close()
-                final_audio.close()
-                for clip in audio_clips:
-                    clip.close()
-                    
-                print(f"DEBUG: Audio successfully added to video: {video_path}")
-            else:
+                    clip = AudioFileClip(audio_file)
+                    audio_clips.append(
+                        prepare_audio_clip_for_video_export(clip, audio_file, voice_settings)
+                    )
+
+            if not audio_clips:
                 print("DEBUG: No audio clips to add")
-                video.close()
-                
+                return
+
+            final_audio = concatenate_audioclips(audio_clips)
+            video_with_audio = video
+            video_with_audio.audio = final_audio
+
+            from video_formats import get_encoding_crf, get_encoding_preset
+            quality = getattr(self, '_output_quality', 'medium')
+            crf = get_encoding_crf(quality)
+            preset = get_encoding_preset(quality)
+            video_with_audio.write_videofile(
+                temp_output,
+                codec='libx264',
+                audio_codec='aac',
+                ffmpeg_params=['-crf', str(crf), '-preset', preset],
+                threads=4,
+                logger=None,
+            )
+
+            for clip in [video_with_audio, video, final_audio, *audio_clips]:
+                self._close_moviepy_clip(clip)
+            video = final_audio = video_with_audio = None
+            audio_clips.clear()
+            gc.collect()
+            time.sleep(0.25)
+
+            last_err = None
+            for attempt in range(20):
+                try:
+                    os.replace(temp_output, video_path)
+                    mux_ok = True
+                    last_err = None
+                    break
+                except OSError as err:
+                    last_err = err
+                    time.sleep(0.15)
+            if last_err is not None:
+                raise last_err
+
+            print(f"DEBUG: Audio successfully added to video: {video_path}")
+
         except Exception as e:
             print(f"DEBUG: Error adding audio to video: {e}")
-            # If audio addition fails, the video will still be created without audio
+            raise
+        finally:
+            for clip in [video_with_audio, video, final_audio, *audio_clips]:
+                self._close_moviepy_clip(clip)
+            if not mux_ok and os.path.exists(temp_output):
+                try:
+                    os.remove(temp_output)
+                except OSError:
+                    pass

@@ -20,6 +20,7 @@ if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 
 from main_window import MainWindow
+from version import APP_VERSION
 
 def main():
     """Main application entry point"""
@@ -28,7 +29,7 @@ def main():
     # Create the application
     app = QApplication(sys.argv)
     app.setApplicationName("Desktop Video Uploader")
-    app.setApplicationVersion("1.0.0")
+    app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName("VideoUploader")
     
     # Set application style
@@ -38,7 +39,7 @@ def main():
     print("DEBUG: Creating MainWindow instance")
     window = MainWindow()
     print("DEBUG: Showing MainWindow")
-    window.show()
+    window.showMaximized()
     
     print("DEBUG: Starting application event loop")
     # Start the application event loop

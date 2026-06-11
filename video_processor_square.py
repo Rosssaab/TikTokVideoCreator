@@ -14,7 +14,6 @@ import wave
 import math
 import struct
 
-# TTS is now handled by tts_engines.py with Azure TTS only
 
 # Try to import audio libraries
 try:
@@ -59,10 +58,13 @@ class SquareVideoProcessor:
             if not groups_data:
                 raise ValueError("No groups data provided")
 
-            # Get settings
-            width = settings.get('width', 1080)  # Square width
-            height = settings.get('height', 1080)  # Square height
+            from video_formats import resolve_output_dimensions, normalize_output_quality
+
+            format_name = settings.get('format', 'Instagram Square (1:1)')
+            self._output_quality = normalize_output_quality(settings.get('quality', 'medium'))
+            width, height = resolve_output_dimensions(format_name, self._output_quality)
             fps = settings.get('fps', 30)
+            print(f"DEBUG: Square output: {width}x{height}, quality={self._output_quality}")
             style = settings.get('style', 'standard')
             transition = settings.get('transition', 'crossfade')
             output_format = settings.get('output_format', 'mp4')
@@ -79,6 +81,7 @@ class SquareVideoProcessor:
 
             # Initialize audio files list for later audio addition
             self.audio_files = []
+            self._voice_enhancement = settings.get("voice_enhancement")
 
             # Create video writer
             fourcc = cv2.VideoWriter_fourcc(*'mp4v')
@@ -280,8 +283,10 @@ class SquareVideoProcessor:
             # Release video writer
             out.release()
 
-            # Add audio to the video if we have audio files
-            if hasattr(self, 'audio_files') and self.audio_files:
+            skip_audio_mux = bool(settings.get('skip_audio_mux', False))
+            if skip_audio_mux:
+                print("DEBUG: skip_audio_mux enabled — square video exported without baked-in audio")
+            elif hasattr(self, 'audio_files') and self.audio_files:
                 try:
                     print(f"DEBUG: Adding audio to square video... Found {len(self.audio_files)} audio files")
                     self._add_audio_to_video(output_path)
@@ -527,12 +532,16 @@ class SquareVideoProcessor:
             # Load the video
             video = VideoFileClip(video_path)
             
-            # Create audio clips from the generated audio files
+            from audio_enhance import prepare_audio_clip_for_video_export
+
+            voice_settings = getattr(self, "_voice_enhancement", None)
             audio_clips = []
             for audio_file, duration in self.audio_files:
                 if os.path.exists(audio_file):
-                    audio_clip = AudioFileClip(audio_file)
-                    audio_clips.append(audio_clip)
+                    clip = AudioFileClip(audio_file)
+                    audio_clips.append(
+                        prepare_audio_clip_for_video_export(clip, audio_file, voice_settings)
+                    )
             
             if audio_clips:
                 # Concatenate all audio clips
@@ -546,7 +555,14 @@ class SquareVideoProcessor:
                 temp_output = video_path.replace('.mp4', '_with_audio.mp4')
                 
                 # Write the video with audio
-                video_with_audio.write_videofile(temp_output, codec='libx264', audio_codec='aac')
+                from video_formats import get_encoding_crf, get_encoding_preset
+                quality = getattr(self, '_output_quality', 'medium')
+                video_with_audio.write_videofile(
+                    temp_output, codec='libx264', audio_codec='aac',
+                    ffmpeg_params=['-crf', str(get_encoding_crf(quality)), '-preset', get_encoding_preset(quality)],
+                    threads=4,
+                    logger=None,
+                )
                 
                 # Replace the original file
                 import shutil

@@ -314,6 +314,77 @@ class YouTubeLandscapeFormat(VideoFormat):
         
         return lines
 
+OUTPUT_QUALITY_CHOICES = [
+    ('low', '540p — Smaller files'),
+    ('medium', '720p — TikTok recommended'),
+    ('high', '1080p — Full HD'),
+    ('ultra', '1080p — Best encoding'),
+]
+
+_PORTRAIT_OUTPUT_DIMS = {
+    'low': (540, 960),
+    'medium': (720, 1280),
+    'high': (1080, 1920),
+    'ultra': (1080, 1920),
+}
+_SQUARE_OUTPUT_DIMS = {
+    'low': (540, 540),
+    'medium': (720, 720),
+    'high': (1080, 1080),
+    'ultra': (1080, 1080),
+}
+_LANDSCAPE_OUTPUT_DIMS = {
+    'low': (960, 540),
+    'medium': (1280, 720),
+    'high': (1920, 1080),
+    'ultra': (1920, 1080),
+}
+
+
+def normalize_output_quality(quality: str) -> str:
+    """Map saved/display quality values to low|medium|high|ultra."""
+    q = (quality or 'medium').strip().lower()
+    if q in _PORTRAIT_OUTPUT_DIMS:
+        return q
+    if '540' in q or q == 'low':
+        return 'low'
+    if '720' in q or q == 'medium':
+        return 'medium'
+    if q == 'ultra':
+        return 'ultra'
+    if '1080' in q or q == 'high':
+        return 'high'
+    return 'medium'
+
+
+def resolve_output_dimensions(format_name: str, quality: str = 'medium') -> tuple[int, int]:
+    """Return (width, height) for the selected format and output quality preset."""
+    q = normalize_output_quality(quality)
+    name = format_name or 'TikTok Portrait (9:16)'
+    if 'Portrait' in name or '9:16' in name:
+        return _PORTRAIT_OUTPUT_DIMS[q]
+    if 'Square' in name or '1:1' in name:
+        return _SQUARE_OUTPUT_DIMS[q]
+    if 'Landscape' in name or '16:9' in name:
+        return _LANDSCAPE_OUTPUT_DIMS[q]
+    return _PORTRAIT_OUTPUT_DIMS[q]
+
+
+def get_encoding_crf(quality: str = 'medium') -> int:
+    """x264 CRF for final MP4 encode (lower = better quality, larger file)."""
+    return {'low': 28, 'medium': 23, 'high': 20, 'ultra': 18}[normalize_output_quality(quality)]
+
+
+def get_encoding_preset(quality: str = 'medium') -> str:
+    """x264 preset — faster presets trade compression for encode speed."""
+    q = normalize_output_quality(quality)
+    if q in ('low', 'medium'):
+        return 'ultrafast'
+    if q == 'high':
+        return 'fast'
+    return 'medium'
+
+
 class VideoFormatManager:
     """Manager for different video formats"""
     
